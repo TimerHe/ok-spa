@@ -980,6 +980,15 @@ msgid ""
 "attachments are left alone; never selects, deletes, or reads mail content."
 msgstr "可选的 OCR 步骤：只在唯一可见「领取全部」/「一键领取」按钮时领取。不处理单封附件，绝不选择、删除或读取邮件内容。"
 
+msgid "Claim Fourteen-day Forecast"
+msgstr "领取十四日推演奖励"
+
+msgid ""
+"Experimental: click one explicit, unambiguous claim button only; the receipt "
+"or two stable frames confirm it; ambiguity or timeout stops without retry. "
+"No click before real 16:9 calibration."
+msgstr "实验性：仅点明确且唯一的待领取按钮；到账以回执或两帧状态变化确认；歧义/超时即停，不重试。真实 16:9 样本校准前不会点击。"
+
 msgid "Clue Click Interval (s)"
 msgstr "线索点击间隔（秒）"
 
