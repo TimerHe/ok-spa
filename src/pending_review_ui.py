@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from ok.ui.qt.kit import Button, Card, Label
+from ok.ui.qt.kit.theme import theme
 from src.pending_charges import (PendingChargeError, PendingChargeLedger,
                                  default_ledger)
 from src.ui_dialogs import confirm_dialog as _confirm_dialog
@@ -218,6 +219,7 @@ class PendingReviewDialog(QDialog):
     def __init__(self, parent=None, *, ledger: PendingChargeLedger | None = None,
                  running_provider=None):
         super().__init__(parent)
+        theme.install(self)
         self.ledger = ledger if ledger is not None else default_ledger()
         self._running_provider = running_provider or _executor_running
         self.snapshot = None
