@@ -45,8 +45,8 @@ def slots(frame):
         hue, sat, light = cv2.split(stripe)
         if np.median(light) < 155:
             break
-        tiers = [(low <= hue) & (hue <= high) & (sat >= 65) & (light >= 185)
-                 for low, high in ((95, 119), (125, 145), (16, 28))]
+        tiers = [(low <= hue) & (hue <= high) & (sat >= 45) & (light >= 185)
+                 for low, high in ((95, 119), (125, 145), (16, 32))]
         matches = [name for name, mask in zip((BLUE, "purple", "gold"), tiers)
                    if mask.mean() >= .78]
         if not matches:
@@ -69,7 +69,7 @@ class Page:
     price: int = 0
     balance: int = 0
     stock: int = 0
-    selected_x: int = 0
+    stacks: tuple = ()
 
 
 def _one(values):
@@ -104,13 +104,28 @@ class GiftReader(RewardsReader):
                                  threshold=self.PROFILE_STRICT_THRESHOLD))
         at = words.point
         if at("提示", 640, 276, 65, 22):
-            name = words.match(r"是否返回事务所,向(.+)赠送礼物\?", 640, 352, 75, 24)
+            name = self._office_name(words.words)
+            if not name and frame is not None:
+                name = self._office_name(self.words(frame, 380, 320, 900, 383, scale=2, threshold=.78))
             confirm = at("确认", 754, 426, 70, 22)
-            if name and confirm and at("取消", 525, 426, 70, 22):
+            cancel = at("取消", 525, 426, 70, 22)
+            if name and frame is not None and not (confirm and cancel):
+                buttons = Words(self.words(frame, 405, 400, 875, 453, scale=2, threshold=.82))
+                confirm = buttons.point("确认", 754, 426, 70, 22)
+                cancel = buttons.point("取消", 525, 426, 70, 22)
+            if name and confirm and cancel:
                 return Page("office", name, button=confirm)
             return None
         if at("同谋", 757, 400, 30, 23) and at("银河商港", 979, 399, 42, 23):
             return Page("menu")
+        if at("互动", 720, 351, 40, 16) or at("对话", 720, 401, 40, 16):
+            menu = Words(self.words(frame, 605, 325, 750, 426, scale=2, threshold=.80))
+            key = menu.point("F", 630, 376, 12, 37)
+            if key:
+                for label, y, kind in (("互动", 351, "interact"), ("对话", 401, "talk")):
+                    if abs(key[1] - y) <= 12 and menu.point(label, 720, y, 40, 16):
+                        return Page(kind)
+            return None
         if self._locked(words):
             return Page("locked")
         profile = self._profile(frame, words)
@@ -123,24 +138,51 @@ class GiftReader(RewardsReader):
             profile = self._profile(frame, soft, soft=True)
         if profile is not None:
             return profile
-        if at("互动", 720, 350, 50, 18) and at("对话", 720, 401, 50, 20):
-            return Page("talk", button=(720, 401))
         if at("默契等级", 1190, 110, 42, 15):
             name = words.match(r"([\u4e00-\u9fff·]{1,12})", 1060, 153, 85, 16)
             level = self._level(frame, (1140, 119, 1250, 185))
+            if level is None:
+                level = self._level(frame, (1160, 119, 1225, 181))
             if not name or level is None:
                 return None
-            if (at("赠送礼物", 995, 375, 55, 20) and at("更换访客", 980, 423, 60, 20)
-                    and at("离开", 970, 475, 50, 20)):
-                return Page("visitor", name, level)
-            if at("赠送礼物", 106, 43, 52, 22) and at(name + "今日可接受", 1185, 481, 65, 14):
-                return self._bag(frame, words, name, level)
+            gift = at("赠送礼物", 995, 388, 55, 25)
+            if gift:
+                menu = Words(self.words(frame, 865, 352, 1045, 502, scale=2, threshold=.80))
+                if not menu.point("F", 893, gift[1], 14, 12):
+                    return None
+                if at("更换访客", 980, 423, 60, 20) and at("离开", 970, 475, 50, 16):
+                    return Page("visitor", name, level, button=(970, 475))
+                if at("离开", 970, 450, 50, 12) and abs(gift[1] - 400) <= 12:
+                    return Page("visitor", name, level, button=(970, 450))
+            if at("赠送礼物", 106, 43, 52, 22):
+                if at(name + "今日可接受", 1185, 481, 65, 14):
+                    return self._bag(frame, words, name, level)
+                if (any(300 < x < 980 and abs(y - 613) <= 18 and len(text) >= 4
+                        for text, x, y in words.words) and self._exit_visible(frame)):
+                    return Page("gift_dialog", name, level, button=(1231, 41))
             return None
         if at("内幕交换"):
             return self._shop(words)
         if at("银河商港"):
             return Page("shop")
         return None
+
+    @staticmethod
+    def _office_name(words):
+        parts = sorted((y, x, text) for text, x, y in words
+                       if 365 < x < 915 and abs(y - 352) <= 24)
+        lines = []
+        for y, x, text in parts:
+            if not lines or y - lines[-1][0] > 9:
+                lines.append((y, []))
+            lines[-1][1].append((x, text))
+        body = "".join(text for _, line in lines for _, text in sorted(line))
+        body = re.sub(r"\s+", "", body)
+        match = re.fullmatch(
+            r"([\u4e00-\u9fff·]{1,12})暂未被邀请来访[,，]?是否前往事务所门口向\1赠送礼物[?？]?", body)
+        if not match:
+            match = re.fullmatch(r"是否返回事务所[,，]?向([\u4e00-\u9fff·]{1,12})赠送礼物[?？]?", body)
+        return match.group(1) if match else None
 
     @staticmethod
     def _locked(words):
@@ -195,19 +237,19 @@ class GiftReader(RewardsReader):
             return int(digit[0])
         return None
 
+    @staticmethod
+    def _exit_visible(frame):
+        icon = cv2.cvtColor(frame[25:57, 1215:1247], cv2.COLOR_BGR2HSV)
+        gold = cv2.inRange(icon, (14, 45, 143), (33, 180, 255))
+        return all(.08 <= quadrant.mean() / 255 <= .32
+                   for half in np.vsplit(gold, 2) for quadrant in np.hsplit(half, 2))
+
     def _bag(self, frame, words, name, level):
         left = words.match(r"([0-3])/3(?:\(\+0\))?", 1200, 507, 60, 13)
         shared = words.match(r"今日可赠送:([0-9]|1[0-2])", 1190, 537, 65, 13)
-        if left is None or shared is None:
+        if left is None or shared is None or not self._exit_visible(frame):
             return None
         counts = Counts(int(left), int(shared))
-        # Check all four arms of the gold X. The animation also has an X but
-        # does not have either quota; never classify it as a closable bag.
-        icon = cv2.cvtColor(frame[25:57, 1215:1247], cv2.COLOR_BGR2HSV)
-        gold = cv2.inRange(icon, (14, 45, 143), (33, 180, 255))
-        if not all(.08 <= quadrant.mean() / 255 <= .32
-                   for half in np.vsplit(gold, 2) for quadrant in np.hsplit(half, 2)):
-            return None
         tiles = slots(frame)
         if not counts.left or not counts.shared:
             return Page("bag", name, level, counts)
@@ -215,23 +257,37 @@ class GiftReader(RewardsReader):
             return None
         # A selected stack shows a round white minus badge in the top right.
         marked = [tile.x for tile in tiles
-                  if (frame[567:588, tile.x+10:tile.x+29].min(axis=2) > 230).mean() > .55]
+                  if (frame[567:588, tile.x+10:tile.x+29].min(axis=2) > 230).mean() > .55
+                  or (frame[621:623, tile.x-20:tile.x+20].min(axis=2) > 155).mean() > .8]
         send = words.point("赠送", 1168, 659, 62, 18)
         clear = words.point("清空选择", 991, 658, 64, 18)
         if words.point("请选择要赠送的礼物", 1178, 664, 74, 25):
             if not marked and not send and not clear:
                 return Page("bag", name, level, counts, tiles)
             return None
-        x = _one(marked)
-        if not send or not clear or not x:
+        if not clear or not marked or len(marked) > 3:
             return None
-        amount = _one(self.words(frame, x-31, 596, x+27, 620, threshold=.92, scale=4))
-        if not amount or not re.fullmatch(r"1/[1-9][0-9]*", amount[0]):
+        if not send:
+            send = Words(self.words(frame, 1100, 635, 1240, 683, scale=3, threshold=.86)).point(
+                "赠送", 1168, 659, 40, 16)
+        if not send:
+            return None
+        stacks = []
+        for x in marked:
+            amounts = self.words(frame, x-31, 596, x+27, 620, threshold=.92, scale=4)
+            if not amounts:
+                amounts = self.words(frame, x-2, 600, x+26, 618, threshold=.92, scale=4)
+            amount = _one(amounts)
+            if not amount or not re.fullmatch(r"[1-3]/[1-9][0-9]*", amount[0]):
+                return None
+            used, stock = map(int, amount[0].split("/"))
+            if used > stock:
+                return None
+            stacks.append((x, (used, stock)))
+        if sum(used for _, (used, _) in stacks) > min(counts.left, counts.shared):
             return None
         item = words.match(r"《?([\u4e00-\u9fff()·]{2,16})》?", 220, 446, 100, 13)
-        if item:
-            return Page("selected", name, level, counts, tiles, send, item, selected_x=x)
-        return None
+        return Page("selected", name, level, counts, tiles, send, item or "", stacks=tuple(stacks))
 
     @staticmethod
     def _shop(words):

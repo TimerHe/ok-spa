@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 PLAN_KEY = "Partner Gift Plan"
+PROGRESS_KEY = "Partner Gift Progress"
 SWITCH = "Send Partner Gifts"
 BLUE = "blue"
 PRICES = {"purple": 2000, "gold": 10000}
@@ -31,15 +32,29 @@ PARTNERS = sorted({name for names in CATALOG.values() for name in names.split()}
 
 
 def quality(item):
-    return BLUE if item == BLUE else "gold" if item in GOLD else "purple"
+    if item in PRICES or item == BLUE:
+        return item
+    return "gold" if item in GOLD else "purple"
 
 
 def options(name):
-    return [BLUE, *(item for item, names in CATALOG.items() if name in names.split())]
+    return [item for item, names in CATALOG.items() if name in names.split()]
+
+
+def tier_plan(value):
+    if isinstance(value, dict) and isinstance(value.get("rows"), list):
+        for row in value["rows"]:
+            if not isinstance(row, dict) or not isinstance(row.get("allow"), list):
+                continue
+            items = [item for item in row["allow"] if item != BLUE]
+            valid = (*PRICES, *options(row.get("name")))
+            if all(item in valid for item in items):
+                row["allow"] = list(dict.fromkeys(quality(item) for item in items))
+    return value
 
 
 def default_row(name):
-    return {"name": name, "goal": 3, "allow": [i for i in options(name) if i not in GOLD]}
+    return {"name": name, "goal": 3, "allow": ["purple"]}
 
 
 def defaults():
@@ -56,7 +71,7 @@ def invalid(plan):
         if not (isinstance(row, dict) and row.get("name") in PARTNERS
                 and row["name"] not in seen and type(row.get("goal")) is int
                 and 1 <= row["goal"] <= 3 and isinstance(row.get("allow"), list)
-                and all(item in options(row["name"]) for item in row["allow"])):
+                and all(item in (BLUE, *PRICES, *options(row["name"])) for item in row["allow"])):
             return "Invalid partner, daily target or gift permission."
         seen.add(row["name"])
     return None

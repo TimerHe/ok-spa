@@ -21,8 +21,8 @@ WORLD = Page("world")
 MENU = Page("menu")
 PROFILE = Page("profile", NAME, 2)
 OFFICE = Page("office", NAME, button=(754, 424))
-TALK = Page("talk", button=(720, 401))
-VISITOR = Page("visitor", NAME, 2)
+TALK = Page("talk")
+VISITOR = Page("visitor", NAME, 2, button=(970, 475))
 BAG = Page("bag", NAME, 2, Counts(3, 12),
            (Slot(73, "gold", True), Slot(137, "purple", True), Slot(200, "blue", False)))
 EMPTY = replace(BAG, tiles=())
@@ -42,9 +42,9 @@ def config(goal=1, allow=None, **options):
             plan.SWITCH: True, "Read Only (No Claim)": False}
 
 
-def selected(bag=BAG, item="蓝色礼物"):
-    return replace(bag, kind="selected", button=SEND, item=item,
-                   selected_x={GOLD: 73, PURPLE: 137}.get(item, 200))
+def selected(bag=BAG, item=PURPLE):
+    x = {GOLD: 73, PURPLE: 137}.get(item, 200)
+    return replace(bag, kind="selected", button=SEND, item=item, stacks=((x, (1, 1)),))
 
 
 class Replay:
@@ -85,6 +85,9 @@ class Replay:
     def click(self, x, y):
         self.actions.append((x, y))
 
+    def scroll(self, x, y, count):
+        self.actions.append((x, y, count))
+
     def sleep(self, seconds):
         self.time += seconds
 
@@ -113,9 +116,40 @@ class TestDailyGifts(TestCase):
         replay = Replay([*START, BAG, selected(), replace(BAG, counts=Counts(2, 11)), VISITOR, WORLD])
         result = replay.runner.run(config(allow=[GOLD, PURPLE, "blue"]))
         self.assertTrue(result.success, result.report)
-        self.assertEqual(replay.actions[1:], [(757, 382), (547, 192), OFFICE.button, TALK.button,
-                                              (995, 375), (200, 594), SEND, (1231, 41), (970, 475)])
+        self.assertEqual(replay.actions[1:], [(757, 382), (547, 192), OFFICE.button, "f",
+                                              "f", (137, 594), SEND, (1231, 41), (970, 475)])
         self.assertFalse(replay.runner.ledger.snapshot().blocked)
+
+    def test_first_purple_tile_and_legacy_blue_permission(self):
+        self.assertNotIn("blue", plan.options(NAME))
+        bag = replace(BAG, tiles=(Slot(73, "purple", True), Slot(137, "gold", False)))
+        visitor = replace(VISITOR, button=(970, 450))
+        replay = Replay([WORLD, MENU, PROFILE, visitor, bag, replace(selected(bag), stacks=((73, (1, 1)),)),
+                         replace(bag, counts=Counts(2, 11)), visitor, WORLD])
+        self.assertTrue(replay.runner.run(config()).success)
+        self.assertEqual(replay.actions[3:], ["f", (73, 594), SEND, (1231, 41), (970, 450)])
+        replay = Replay([*START, BAG, VISITOR, WORLD])
+        self.assertTrue(replay.runner.run(config(allow=["blue"], restock=True, budget=10000)).success)
+        self.assertEqual(replay.actions[len(START):], [(1231, 41), (970, 475)])
+
+    def test_scroll_down_until_talk(self):
+        start = [WORLD, MENU, PROFILE, OFFICE]
+        for count in (1, 2, 5):
+            replay = Replay(start + [Page("interact")] * count + [TALK, VISITOR, BAG])
+            self.assertEqual(replay.runner._open_bag(NAME), BAG)
+            self.assertEqual(replay.actions[4:], [(720, 351, -1)] * count + ["f", "f"])
+        stuck = Replay([*start, Page("interact")])
+        self.assertFalse(stuck.runner.run(config()).success)
+        self.assertEqual(stuck.actions[4:], [(720, 351, -1)] * 5)
+
+    def test_interaction_key_row(self):
+        reader = GiftReader(templates=Mock())
+        labels = [("互动", 721, 350), ("对话", 722, 401)]
+        for y, expected in ((351, Page("interact")), (401, TALK), (375, None)):
+            reader.words = Mock(side_effect=[labels, labels + [("F", 630, y)]])
+            self.assertEqual(reader.read(None), expected)
+        reader.words = Mock(return_value=labels)
+        self.assertIsNone(reader.read(None))
 
     def test_seek_both_directions_skip_level_ten(self):
         other = replace(PROFILE, name="法索")
@@ -134,7 +168,7 @@ class TestDailyGifts(TestCase):
         result = replay.runner.run(config(allow=[GOLD, PURPLE, "blue"]))
         self.assertTrue(result.success, result.report)
         self.assertEqual(replay.actions[1:3], [(757, 382), "e"])
-        self.assertIn((200, 594), replay.actions)
+        self.assertIn((137, 594), replay.actions)
 
     def test_consecutive_locked_partners_do_not_end_the_scan(self):
         locked = Page("locked")
@@ -217,6 +251,68 @@ class TestDailyGifts(TestCase):
         self.assertEqual(replay.actions.count((1231, 41)), 1)
         self.assertEqual(replay.actions[-2:], [(1231, 41), (970, 475)])
 
+    def test_batch_mixes_purple_and_gold_and_exits_dialog(self):
+        purple = selected()
+        mixed = replace(purple, item=GOLD, stacks=((73, (1, 9)), (137, (1, 1))))
+        full = replace(mixed, stacks=((73, (2, 9)), (137, (1, 1))))
+        dialog = Page("gift_dialog", NAME, 3, button=(1231, 41))
+        receipt = replace(EMPTY, level=3, counts=Counts(0, 9))
+        replay = Replay([*START, BAG, purple, mixed, full, dialog, receipt, WORLD])
+        result = replay.runner.run(config(3, ["purple", "gold"]))
+        self.assertTrue(result.success, result.report)
+        self.assertEqual(replay.actions[6:], [(137, 594), (73, 594), (73, 594), SEND,
+                                             (1231, 41), (1231, 41)])
+        self.assertEqual(replay.runner.sent, 3)
+
+    def test_dialog_exit_to_world_verifies_without_resending(self):
+        dialog = Page("gift_dialog", NAME, 2, button=(1231, 41))
+        receipt = replace(BAG, counts=Counts(2, 11))
+        replay = Replay([*START, BAG, selected(), dialog, *START, receipt, WORLD])
+        result = replay.runner.run(config())
+        self.assertTrue(result.success, result.report)
+        self.assertEqual(replay.actions.count(SEND), 1)
+        self.assertEqual(replay.actions[8], (1231, 41))
+
+    def test_batch_respects_remaining_and_shared(self):
+        for left, shared in ((1, 10), (2, 11), (3, 12), (3, 2)):
+            count = min(left, shared)
+            bag = replace(BAG, counts=Counts(left, shared))
+            steps = [replace(selected(bag, GOLD), stacks=((73, (i, 9)),)) for i in range(1, count + 1)]
+            receipt = replace(EMPTY, counts=Counts(left - count, shared - count))
+            replay = Replay([*START, bag, *steps, receipt, WORLD])
+            result = replay.runner.run(config(3, ["gold"]))
+            self.assertTrue(result.success, result.report)
+            self.assertEqual(replay.actions[6:], [(73, 594)] * count + [SEND, (1231, 41)])
+
+    def test_progress_survives_second_office_prompt(self):
+        first, second = "汀思黎", "馨西亚二世"
+        cfg = config(3)
+        cfg[plan.PLAN_KEY]["rows"] = [plan.default_row(first), plan.default_row(second)]
+        bag = replace(BAG, name=first, counts=Counts(1, 10))
+        replay = Replay([WORLD, MENU, replace(PROFILE, name=first), replace(OFFICE, name=first),
+                         TALK, replace(VISITOR, name=first), bag, selected(bag),
+                         replace(EMPTY, name=first, counts=Counts(0, 9)), WORLD, MENU,
+                         replace(PROFILE, name=second), replace(OFFICE, name=second), TALK,
+                         replace(VISITOR, name=second), replace(EMPTY, name=second, counts=Counts(0, 9)), WORLD])
+        replay.task = Mock()
+        result = replay.runner.run(cfg)
+        self.assertTrue(result.success, result.report)
+        self.assertEqual(replay.actions.count(OFFICE.button), 2)
+        replay.task.info_set.assert_any_call(plan.PROGRESS_KEY, {first: 3, second: "running"})
+        self.assertEqual(replay.runner.progress, {first: 3, second: 3})
+        self.assertIn("汀思黎已赠礼三次。", result.notes)
+
+    def test_zero_moves_to_next_partner(self):
+        cfg = config(3)
+        cfg[plan.PLAN_KEY]["rows"].append(plan.default_row("法索"))
+        replay = Replay([*START, replace(EMPTY, counts=Counts(0, 9)), WORLD, MENU,
+                         replace(PROFILE, name="法索", level=10), WORLD])
+        result = replay.runner.run(cfg)
+        self.assertTrue(result.success, result.report)
+        self.assertEqual(replay.actions.count((757, 382)), 2)
+        self.assertEqual(replay.actions[6], (1231, 41))
+        self.assertNotIn(SEND, replay.actions)
+
     def test_enter_at_zero_closes_without_selecting(self):
         replay = Replay([*START, replace(EMPTY, counts=Counts(0, 9)), WORLD])
         result = replay.runner.run(config(3))
@@ -236,8 +332,8 @@ class TestDailyGifts(TestCase):
             self.assertFalse(follow.runner.run(config()).success)
             self.assertFalse(follow.actions)
 
-    def test_unapproved_gold_or_missing_heart_skips(self):
-        bag = replace(BAG, tiles=(Slot(73, "gold", True), Slot(137, "purple", False)))
+    def test_unapproved_gold_skips(self):
+        bag = replace(BAG, tiles=(Slot(73, "gold", True), Slot(137, "gold", False)))
         for cfg in (config(), config(restock=True, budget=1999), config(restock=False, budget=5000)):
             replay = Replay([*START, bag, VISITOR, WORLD])
             self.assertTrue(replay.runner.run(cfg).success)
@@ -245,7 +341,16 @@ class TestDailyGifts(TestCase):
             self.assertNotIn((137, 594), replay.actions)
             self.assertNotIn((979, 382), replay.actions)
 
-    def test_gold_requires_named_permission(self):
+    def test_gold_without_heart_after_purple(self):
+        bag = replace(BAG, tiles=(Slot(73, "gold", False), Slot(137, "purple", True)))
+        gold = replace(selected(bag, "永生花束"), stacks=((73, (1, 9)), (137, (1, 1))))
+        replay = Replay([*START, bag, selected(bag), gold,
+                         replace(EMPTY, counts=Counts(1, 10)), VISITOR, WORLD])
+        result = replay.runner.run(config(2, ["purple", "gold"]))
+        self.assertTrue(result.success, result.report)
+        self.assertEqual(replay.actions[6:9], [(137, 594), (73, 594), SEND])
+
+    def test_legacy_gold_permission(self):
         replay = Replay([*START, BAG, selected(item=GOLD), replace(BAG, counts=Counts(2, 11)), VISITOR, WORLD])
         self.assertTrue(replay.runner.run(config(allow=[GOLD])).success)
         self.assertIn((73, 594), replay.actions)
@@ -317,7 +422,25 @@ class TestGiftReader(TestCase):
             page = GiftReader(templates=Mock())._bag(image, Words(base + [(counter, 1203, 507)]), NAME, 2)
             self.assertEqual(page == EMPTY, counter == "3/3(+0)")
 
-    def test_selected_stack_must_be_single_and_unambiguous(self):
+    def test_mixed_stacks_count_against_quota(self):
+        reader = GiftReader(templates=Mock())
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        frame[25:57, 1215:1247:6] = (105, 175, 205)
+        for x, hue in ((73, 136), (137, 30)):
+            frame[618:620, x-20:x+20] = cv2.cvtColor(
+                np.uint8([[[hue, 120, 255]]]), cv2.COLOR_HSV2BGR)[0, 0]
+            frame[567:588, x+10:x+29] = 255
+        for left in (3, 2):
+            words = Words([("今日可赠送:12", 1192, 536), (f"{left}/3(+0)", 1203, 507),
+                           ("赠送", 1168, 658), ("清空选择", 991, 658)])
+            reader.words = Mock(side_effect=[[("1/1", 80, 609)], [("2/9", 145, 609)]])
+            page = reader._bag(frame, words, NAME, 2)
+            if left == 3:
+                self.assertEqual(page.stacks, ((73, (1, 1)), (137, (2, 9))))
+            else:
+                self.assertIsNone(page)
+
+    def test_selected_stack_must_be_unambiguous(self):
         reader = GiftReader(templates=Mock())
         frame = np.zeros((720, 1280, 3), np.uint8)
         frame[25:57, 1215:1247:6] = (105, 175, 205)
@@ -325,13 +448,17 @@ class TestGiftReader(TestCase):
         frame[567:588, 83:102] = 255
         words = Words([("今日可赠送:12", 1192, 536), ("3/3(+0)", 1203, 507),
                        ("赠送", 1168, 658), ("清空选择", 991, 658), ("永生花束", 158, 446)])
-        for count in ("2/10", "1/0", "1/10"):
+        for count in ("4/10", "3/2", "1/0", "1/10", "2/10", "3/10"):
             reader.words = Mock(return_value=[(count, 73, 609)])
             page = reader._bag(frame, words, NAME, 2)
-            if count == "1/10":
-                self.assertEqual((page.item, page.selected_x), ("永生花束", 73))
+            if count in ("1/10", "2/10", "3/10"):
+                self.assertEqual(page.stacks, ((73, (int(count[0]), 10)),))
             else:
                 self.assertIsNone(page)
+        frame[567:588, 83:102] = 0
+        frame[621:623, 53:93] = 220
+        reader.words = Mock(side_effect=[[], [("1/1", 84, 609)]])
+        self.assertEqual(reader._bag(frame, words, NAME, 2).button, (1168, 658))
         frame[25:57, 1215:1247] = 0
         self.assertIsNone(reader._bag(frame, words, NAME, 2))
 
@@ -353,6 +480,35 @@ class TestGiftReader(TestCase):
             reader.words = Mock(return_value=[("提示", 640, 276), (prompt, 635, 352),
                                                ("确认", 754, 424), ("取消", 524, 425)])
             self.assertEqual(reader.read(None), OFFICE if NAME in prompt else None)
+
+    def test_wrapped_second_partner_prompt(self):
+        reader = GiftReader(templates=Mock())
+        controls = [("提示", 640, 277), ("确认", 754, 427), ("取消", 525, 427)]
+        name = "馨西亚二世"
+        body = [("送礼物？", 634, 362), (f"{name}暂未被邀请来访，是否前往事务所门口向{name}赠", 640, 343)]
+        reader.words = Mock(return_value=controls + body)
+        expected = Page("office", name, button=(754, 427))
+        self.assertEqual(reader.read(None), expected)
+        reader.words = Mock(side_effect=[controls + body[:1], body])
+        self.assertEqual(reader.read(np.zeros((720, 1280, 3), np.uint8)), expected)
+
+    def test_uninvited_partner_prompt(self):
+        reader = GiftReader(templates=Mock())
+        controls = [("提示", 640, 277), ("确认", 754, 427), ("取消", 525, 427)]
+        prompt = "汀思黎暂未被邀请来访，是否前往事务所门口向汀思黎赠送礼物？"
+        for line in ([(prompt, 636, 352)],
+                     [("是否前往事务所门口向汀思黎赠送礼物?", 720, 352), ("汀思黎暂未被邀请来访", 490, 352)]):
+            reader.words = Mock(return_value=controls + line)
+            page = reader.read(None)
+            self.assertEqual(page, Page("office", "汀思黎", button=(754, 427)))
+            replay = Replay([WORLD, MENU, replace(PROFILE, name=page.name), page, TALK,
+                             replace(VISITOR, name=page.name), replace(BAG, name=page.name)])
+            self.assertEqual(replay.runner._open_bag(page.name).name, page.name)
+            self.assertEqual(replay.actions.count(page.button), 1)
+        reader.words = Mock(return_value=controls + [(prompt.replace("向汀思黎", "向阿芙"), 636, 352)])
+        self.assertIsNone(reader.read(None))
+        reader.words = Mock(return_value=controls[:1] + [(prompt, 636, 352)])
+        self.assertIsNone(reader.read(None))
 
     def test_profile_tolerates_hidden_corner_label_and_soft_ocr(self):
         reader = GiftReader(templates=Mock())
