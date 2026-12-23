@@ -861,14 +861,30 @@ class TestDailyIntegration(unittest.TestCase):
         from src.tasks.AutoDailyTask import AutoDailyTask
 
         task = AutoDailyTask(Mock(), None)
-        self.assertIs(task.default_config[CLOSE_AFTER_DAILY_KEY], True)
+        self.assertIs(task.default_config[CLOSE_AFTER_DAILY_KEY], False)
         self.assertIs(task.default_config[FORCE_CLOSE_AFTER_TIMEOUT_KEY], False)
         self.assertIn(CLOSE_AFTER_DAILY_KEY, task.config_description)
         self.assertIn(FORCE_CLOSE_AFTER_TIMEOUT_KEY, task.config_description)
-        self.assertIn("On by default.", task.config_description[CLOSE_AFTER_DAILY_KEY])
+        self.assertIn("Off by default.", task.config_description[CLOSE_AFTER_DAILY_KEY])
+        self.assertIn("toggle at the bottom of the Daily Tasks page",
+                      task.config_description[CLOSE_AFTER_DAILY_KEY])
         self.assertIn("Off by default.", task.config_description[FORCE_CLOSE_AFTER_TIMEOUT_KEY])
         self.assertNotIn(CLOSE_AFTER_DAILY_KEY, _PLAN_KEYS)
         self.assertNotIn(FORCE_CLOSE_AFTER_TIMEOUT_KEY, _PLAN_KEYS)
+
+    def test_default_config_never_attempts_post_daily_shutdown(self):
+        task = self.make_task()
+        self.assertIs(task.config[CLOSE_AFTER_DAILY_KEY], False)
+        self.assertIs(task.config[FORCE_CLOSE_AFTER_TIMEOUT_KEY], False)
+        with patch("src.game_close._default_lease_provider",
+                   side_effect=AssertionError("default config must not read a lease")), \
+                patch("src.game_close._default_probe",
+                      side_effect=AssertionError("default config must not probe a process")):
+            self.assertTrue(self.run_task(task))
+        saved = self.saved_report(task)
+        self.assertEqual(saved["status"], "completed")
+        self.assertNotIn("close_game", saved)
+        self.assertNotIn("Game:", saved["message"])
 
     def test_run_with_switch_off_never_reads_a_lease_and_keeps_old_report_shape(self):
         task = self.make_task()

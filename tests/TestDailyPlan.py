@@ -768,6 +768,7 @@ class TestDailyTasksPage(unittest.TestCase):
             theme.install(app)
 
             from src.daily_plan import DAILY_STEPS, DEFAULT_PLAN_ORDER, ORDER_KEY, VERSION_KEY
+            from src.game_close import CLOSE_AFTER_DAILY_KEY
             import src.daily_tasks_page as page_module
             from src.daily_tasks_page import DailyTasksPage
 
@@ -785,6 +786,7 @@ class TestDailyTasksPage(unittest.TestCase):
             defaults.update({
                 'Claim Daily Rewards': True, ORDER_KEY: list(DEFAULT_PLAN_ORDER),
                 VERSION_KEY: 1, 'Read Only (No Claim)': True,
+                CLOSE_AFTER_DAILY_KEY: False,
             })
             task = SimpleNamespace(
                 config=Config(defaults), default_config=Config(defaults), info={},
@@ -817,6 +819,9 @@ class TestDailyTasksPage(unittest.TestCase):
                 assert page.select_all_checkbox.isEnabled()
                 assert page.run_button.isEnabled() and not page.stop_button.isEnabled()
                 assert not page.reset_button.isEnabled()
+                assert page.close_game_checkbox.isEnabled()
+                assert not page.close_game_checkbox.isChecked()
+                assert '默认关闭' in page.close_game_checkbox.toolTip()
                 assert not hasattr(page._plan.rows['estate'], 'state_label')
                 assert '只读预览只核对城市地产' in page.run_button.toolTip()
                 assert not page.grab().isNull()
@@ -827,6 +832,8 @@ class TestDailyTasksPage(unittest.TestCase):
                 assert all(task.config[s.config_key] for s in DAILY_STEPS)
                 assert page.select_all_checkbox.checkState() == Qt.CheckState.Checked
                 assert page._plan.count_label.text() == '已启用 10 / 10'
+                assert task.config[CLOSE_AFTER_DAILY_KEY] is False
+                assert not page.close_game_checkbox.isChecked()
                 page.select_all_checkbox.click()
                 app.processEvents()
                 assert not any(task.config[s.config_key] for s in DAILY_STEPS)
@@ -895,6 +902,10 @@ class TestDailyTasksPage(unittest.TestCase):
                 page.read_only_checkbox.click()
                 app.processEvents()
                 assert task.config['Read Only (No Claim)'] is False
+                page.close_game_checkbox.click()
+                app.processEvents()
+                assert task.config[CLOSE_AFTER_DAILY_KEY] is True
+                assert page.close_game_checkbox.isChecked()
                 with patch.object(page_module, '_confirm_dialog',
                                   side_effect=lambda *args: calls.append(args) or True):
                     page.reset_button.click()
@@ -903,8 +914,17 @@ class TestDailyTasksPage(unittest.TestCase):
                 assert task.config['Claim Mail Rewards'] is False
                 assert task.config[ORDER_KEY] == ['training','estate','roam','pass','plan','signin','mail','forecast','gifts','coffee_idle']
                 assert task.config['Read Only (No Claim)'] is False
+                assert task.config[CLOSE_AFTER_DAILY_KEY] is True
+                assert page.close_game_checkbox.isChecked()
                 assert not page.reset_button.isEnabled()
                 assert page._plan.count_label.text() == '已启用 4 / 10'
+                page.close_game_checkbox.click()
+                app.processEvents()
+                assert task.config[CLOSE_AFTER_DAILY_KEY] is False
+                assert not page.reset_button.isEnabled()
+                page.close_game_checkbox.click()
+                app.processEvents()
+                assert task.config[CLOSE_AFTER_DAILY_KEY] is True
 
                 # The training row edits the same embedded task settings that
                 # the standalone task uses; an enabled but incomplete setup
@@ -1143,6 +1163,7 @@ class TestDailyTasksPage(unittest.TestCase):
                     assert not panel.multiplier_combo.isEnabled()
                     assert not panel.timeout_input.isEnabled()
                     assert not page.read_only_checkbox.isEnabled()
+                    assert not page.close_game_checkbox.isEnabled()
                     assert all(
                         base in cue.toolTip() and '任务运行时计划已锁定' in cue.toolTip()
                         for cue, base in zip(training_cues, base_tips)
@@ -1153,6 +1174,7 @@ class TestDailyTasksPage(unittest.TestCase):
                     panel._on_mode_changed(0)
                     panel._on_runs_changed(9)
                     page.read_only_checkbox.click()
+                    page.close_game_checkbox.click()
                     assert task.config == before
 
                     task.enabled = True
@@ -1174,6 +1196,7 @@ class TestDailyTasksPage(unittest.TestCase):
                     assert panel.category_combo.isEnabled()
                     assert panel.runs_input.isEnabled()
                     assert page.read_only_checkbox.isEnabled()
+                    assert page.close_game_checkbox.isEnabled()
                     assert page.reset_button.isVisible()
                     assert [cue.toolTip() for cue in training_cues] == base_tips
 
@@ -1219,6 +1242,9 @@ class TestDailyTasksPage(unittest.TestCase):
                 assert page.detail_title.text() == 'Daily Tasks'
                 assert page._plan.count_label.text() == '4 of 10 on'
                 assert page._plan.rows['estate'].title == 'City Estate income'
+                assert page.close_game_checkbox.text() == 'Close the game after all daily steps finish'
+                assert not page.close_game_checkbox.isChecked()
+                assert not page.close_game_checkbox.isEnabled()
                 from ok.ui.qt.kit import Label
                 visible_detail = ' '.join(
                     label.text() for label in page.detail_card.findChildren(Label)

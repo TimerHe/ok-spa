@@ -79,12 +79,12 @@ class AutoDailyTask(AutoEstateTask):
         self.default_config[gift_plan.PLAN_KEY] = gift_plan.defaults()
         self.config_type[gift_plan.PLAN_KEY] = {"hidden": True}
         self.config_description[gift_plan.SWITCH] = "Configure recipients and gift limits in Daily Tasks."
-        # Post-daily game shutdown: graceful close is on by default; forcing a
-        # still-running process after the graceful timeout stays opt-in. Both
-        # are never part of the daily plan (_PLAN_KEYS) so plan resets cannot
-        # change them.
+        # Post-daily game shutdown: graceful close is opt-in from the Daily
+        # Tasks page; forcing a still-running process after the graceful
+        # timeout stays a separate advanced opt-in. Both are never part of the
+        # daily plan (_PLAN_KEYS) so plan resets cannot change them.
         self.default_config.update({
-            CLOSE_AFTER_DAILY_KEY: True,
+            CLOSE_AFTER_DAILY_KEY: False,
             FORCE_CLOSE_AFTER_TIMEOUT_KEY: False,
         })
         training_options.configure(self)
@@ -140,13 +140,14 @@ class AutoDailyTask(AutoEstateTask):
                                          "another battle. A balance equal to the reserve is not "
                                          "enough to enter, and the reserve is never spent. 0 "
                                          "keeps the previous behaviour.",
-            CLOSE_AFTER_DAILY_KEY: "Only after the whole daily run is completed and "
-                                   "the world HUD is confirmed, ask the game process started "
-                                   "by this ok-spa run to close. Only the process lease "
-                                   "recorded by the launcher is eligible: a game that was "
+            CLOSE_AFTER_DAILY_KEY: "Off by default. Turn it on with the toggle at the bottom "
+                                   "of the Daily Tasks page. Only after the whole daily run is "
+                                   "completed and the world HUD is confirmed, ask the game "
+                                   "process started by this ok-spa run to close. Only the process "
+                                   "lease recorded by the launcher is eligible: a game that was "
                                    "already running, was recovered without a lease, or was "
-                                   "started by a child session is never touched. On by default.",
-            FORCE_CLOSE_AFTER_TIMEOUT_KEY: "Opt-in; only takes effect together with Close Game "
+                                   "started by a child session is never touched.",
+            FORCE_CLOSE_AFTER_TIMEOUT_KEY: "Advanced option; only takes effect together with Close Game "
                                            "After Daily Tasks. If the game has not exited "
                                            "after the graceful wait and no exit dialog is "
                                            "open, terminate only that single leased game "

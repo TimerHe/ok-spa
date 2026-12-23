@@ -1,4 +1,4 @@
-"""Default-on post-daily shutdown of the game process started by this ok-spa run.
+"""Opt-in post-daily shutdown of the game process started by this ok-spa run.
 
 The daily task itself never decides that a process may be closed.  Only the
 in-memory lease recorded by the launcher (``current_game_lease``) names one
@@ -8,6 +8,9 @@ process' main window and, if the game opens its own top-level exit dialog,
 confirms it through the validated foreground click helper.  Force termination
 happens only with the second opt-in switch, only for the single leased PID,
 and only when no dialog is present.
+
+Both switches are off by default.  The main switch can be turned on from the
+Daily Tasks page; the force switch remains an advanced task setting.
 
 Exit is reported only after two independent probes observe the process gone.
 Anything unconfirmed is recorded as unconfirmed and never changes the daily
