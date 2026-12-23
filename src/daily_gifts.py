@@ -11,6 +11,7 @@ from src.pending_charges import default_ledger
 class GiftRunner(DailyRewardsRunner):
     PROFILE_TIMEOUT = 20
     SEEK_DELAY = .15
+    SEEK_LOCKED_LIMIT = 12
 
     def __init__(self, session, reader=None, ledger=None, **kwargs):
         super().__init__(session, reader=reader or GiftReader(getattr(session, "task", None)), **kwargs)
@@ -19,6 +20,7 @@ class GiftRunner(DailyRewardsRunner):
         self.spent = 0
         self.sent = 0
         self.shared_left = None
+        self.locked_seen = set()
 
     def _see(self, *kinds, timeout=10, predicate=None):
         def read(image):
@@ -50,33 +52,53 @@ class GiftRunner(DailyRewardsRunner):
                 if self.reader.read(self._capture()) != page:
                     raise RewardsError("关闭前赠礼页面已变化。")
                 self._click(1231, 41)
-            elif page.kind in {"menu", "profile", "offer", "exchange", "shop", "listing"}:
+            elif page.kind in {"menu", "profile", "offer", "exchange", "shop", "listing", "locked"}:
                 self._back()
             else:
                 break
-            page = self._see("world", "visitor", "menu", "profile", "exchange", "shop", "listing",
+            page = self._see("world", "visitor", "menu", "profile", "exchange", "shop", "listing", "locked",
                              predicate=lambda new: new.kind != page.kind)
         raise RewardsError("无法确认已返回主界面。")
 
     def _find(self, name):
         self._menu_from_world()
         self._click(757, 382)
-        page = self._see("profile", timeout=self.PROFILE_TIMEOUT)
+        page = self._see("profile", "locked", timeout=self.PROFILE_TIMEOUT)
         # E may wrap or stop at the far end. In the latter case walk back
         # with Q. Never treat the previous portrait as the requested one.
+        # A locked partner shows a banner instead of the profile stats and
+        # has no readable name, so keep pressing E past it until a named
+        # portrait appears; the locked count bounds the walk.
         for key in ("e", "q"):
             seen = set()
-            while page.name not in seen and len(seen) < 60:
-                if page.name == name:
+            locked = 0
+            while len(seen) < 60:
+                if page.kind == "profile" and page.name == name:
                     return page
-                seen.add(page.name)
+                if page.kind == "locked":
+                    self._record_locked()
+                    locked += 1
+                    if locked > self.SEEK_LOCKED_LIMIT:
+                        break
+                elif page.name in seen:
+                    break
+                else:
+                    seen.add(page.name)
                 self._press(key)
                 self._wait(self.SEEK_DELAY)
-                page = self._see("profile", timeout=self.PROFILE_TIMEOUT)
-            if page.name == name:
+                page = self._see("profile", "locked", timeout=self.PROFILE_TIMEOUT)
+            if page.kind == "profile" and page.name == name:
                 return page
         self._leave(page)
         return None
+
+    def _record_locked(self):
+        """Keep the skipped locked partner in the report for the user."""
+        detail = self.reader.locked_detail(self._capture())
+        if detail in self.locked_seen:
+            return
+        self.locked_seen.add(detail)
+        self._note(f"未解锁的同谋（{detail}），已跳过。" if detail else "未解锁的同谋，已跳过。")
 
     def _open_bag(self, name):
         profile = self._find(name)

@@ -54,6 +54,7 @@ class Replay:
         self.pages = pages
         self.time = 0
         self.image = np.zeros((720, 1280, 3), np.uint8)
+        self.locked_text = ""
         self.runner = GiftRunner(self, self, ledger or PendingChargeLedger(), clock=lambda: self.time,
                                  poll=.5)
 
@@ -62,6 +63,9 @@ class Replay:
 
     def read(self, frame):
         return self.pages[min(len(self.actions), len(self.pages) - 1)]
+
+    def locked_detail(self, frame):
+        return self.locked_text
 
     def world(self, frame):
         return self.read(frame) == WORLD
@@ -122,6 +126,50 @@ class TestDailyGifts(TestCase):
         self.assertNotIn((547, 192), replay.actions)
         # Name mismatch drives E/Q quickly; no long settle between presses.
         self.assertLessEqual(replay.runner.SEEK_DELAY, .2)
+
+    def test_locked_partner_is_skipped_with_e(self):
+        locked = Page("locked")
+        replay = Replay([WORLD, MENU, locked, PROFILE, OFFICE, TALK, VISITOR, BAG, selected(),
+                         replace(BAG, counts=Counts(2, 11)), VISITOR, WORLD])
+        result = replay.runner.run(config(allow=[GOLD, PURPLE, "blue"]))
+        self.assertTrue(result.success, result.report)
+        self.assertEqual(replay.actions[1:3], [(757, 382), "e"])
+        self.assertIn((200, 594), replay.actions)
+
+    def test_consecutive_locked_partners_do_not_end_the_scan(self):
+        locked = Page("locked")
+        other = replace(PROFILE, name="法索")
+        # Two locked partners in a row: the identical "locked" reading must
+        # not be mistaken for the wrap-around that ends the E walk.
+        replay = Replay([WORLD, MENU, locked, locked, PROFILE, OFFICE, TALK, VISITOR, BAG, selected(),
+                         replace(BAG, counts=Counts(2, 11)), VISITOR, WORLD])
+        result = replay.runner.run(config(allow=[GOLD, PURPLE, "blue"]))
+        self.assertTrue(result.success, result.report)
+        self.assertEqual(replay.actions[1:4], [(757, 382), "e", "e"])
+        # E wraps around and stops on the previous partner; Q then walks
+        # back past a locked partner to the requested one.
+        replay = Replay([WORLD, MENU, other, other, locked, PROFILE, OFFICE, TALK, VISITOR, BAG,
+                         selected(), replace(BAG, counts=Counts(2, 11)), VISITOR, WORLD])
+        result = replay.runner.run(config(allow=[GOLD, PURPLE, "blue"]))
+        self.assertTrue(result.success, result.report)
+        self.assertEqual(replay.actions[1:5], [(757, 382), "e", "q", "q"])
+
+    def test_locked_partner_is_recorded_once_in_the_report(self):
+        locked = Page("locked")
+        replay = Replay([WORLD, MENU, locked, locked, PROFILE, OFFICE, TALK, VISITOR, BAG,
+                         selected(), replace(BAG, counts=Counts(2, 11)), VISITOR, WORLD])
+        replay.locked_text = "第 6 位，完成重案追踪-焚尽灰姑娘后解锁"
+        result = replay.runner.run(config(allow=[GOLD, PURPLE, "blue"]))
+        self.assertTrue(result.success, result.report)
+        note = "未解锁的同谋（第 6 位，完成重案追踪-焚尽灰姑娘后解锁），已跳过。"
+        self.assertEqual(result.report.count(note), 1)
+        self.assertIn(note, replay.runner.report.notes)
+        # Without a readable hint or slot the skip is still recorded.
+        replay = Replay([WORLD, MENU, locked, PROFILE, OFFICE, TALK, VISITOR, BAG, selected(),
+                         replace(BAG, counts=Counts(2, 11)), VISITOR, WORLD])
+        result = replay.runner.run(config(allow=[GOLD, PURPLE, "blue"]))
+        self.assertTrue(result.success, result.report)
+        self.assertIn("未解锁的同谋，已跳过。", replay.runner.report.notes)
 
     def test_mismatch_never_confirms(self):
         for page in (OFFICE, VISITOR, BAG):
@@ -347,6 +395,34 @@ class TestGiftReader(TestCase):
         self.assertEqual(reader.read(frame), Page("profile", "考狄莱", 1))
         labels.append(("法索", 120, 55))
         self.assertIsNone(reader.read(frame))
+
+    def test_locked_partner_banner_is_not_a_profile(self):
+        reader = GiftReader(templates=Mock())
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        reader.words = Mock(return_value=[
+            ("侧写", 85, 33),
+            ("尚未解锁该与角色的同谋", 281, 332),
+            ("完成重案追踪-焚尽灰姑娘后解锁", 212, 380),
+            ("提前揭示", 155, 429),
+        ])
+        self.assertEqual(reader.read(frame), Page("locked"))
+        # A banner elsewhere on screen is not the locked-portrait page.
+        reader.words = Mock(return_value=[("尚未解锁该与角色的同谋", 900, 600)])
+        self.assertIsNone(reader.read(frame))
+
+    def test_locked_partner_detail_reads_avatar_slot_and_unlock_hint(self):
+        reader = GiftReader(templates=Mock())
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        reader.words = Mock(return_value=[("完成重案追踪-焚尽灰姑娘后解锁", 152, 22)])
+        self.assertEqual(reader.locked_detail(frame), "完成重案追踪-焚尽灰姑娘后解锁")
+        # The highlighted avatar wears the ornate, bright ring.
+        cv2.circle(frame, (726, 40), 27, (255, 255, 255), 3)
+        self.assertEqual(reader.locked_detail(frame),
+                         "第 6 位，完成重案追踪-焚尽灰姑娘后解锁")
+        reader.words = Mock(return_value=[])
+        self.assertEqual(reader.locked_detail(frame), "第 6 位")
+        frame[:120] = 0
+        self.assertEqual(reader.locked_detail(frame), "")
 
     def test_magnified_region_is_resampled_with_cubic(self):
         """The large 默契等级 digit is a thin stroke: enlargement must not use AREA."""

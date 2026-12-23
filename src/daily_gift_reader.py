@@ -16,6 +16,25 @@ class Slot:
     heart: bool
 
 
+# The partner row on the 侧写 page: eight round avatars, one per partner.
+AVATAR_ROW = tuple((326 + 80 * index, 40) for index in range(8))
+_AVATAR_Y, _AVATAR_X = np.mgrid[0:120, 0:1280]
+_AVATAR_RINGS = tuple(
+    ((_AVATAR_X - x) ** 2 + (_AVATAR_Y - y) ** 2 >= 24 * 24)
+    & ((_AVATAR_X - x) ** 2 + (_AVATAR_Y - y) ** 2 <= 31 * 31)
+    for x, y in AVATAR_ROW)
+
+
+def _selected_slot(frame):
+    """The partner on show wears the ornate ring; the others wear plain ones."""
+    light = cv2.cvtColor(np.ascontiguousarray(frame[:120]), cv2.COLOR_BGR2HSV)[:, :, 2]
+    scores = [float((light[ring] > 170).mean()) for ring in _AVATAR_RINGS]
+    best = max(scores)
+    slot = scores.index(best)
+    runner_up = max(scores[:slot] + scores[slot + 1:])
+    return slot + 1 if best >= .2 and best - runner_up >= .08 else 0
+
+
 def slots(frame):
     """Use the bright rarity underline, not the item's artwork or dimmed tiles."""
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
@@ -92,6 +111,8 @@ class GiftReader(RewardsReader):
             return None
         if at("同谋", 757, 400, 30, 23) and at("银河商港", 979, 399, 42, 23):
             return Page("menu")
+        if self._locked(words):
+            return Page("locked")
         profile = self._profile(frame, words)
         if profile is None:
             # A rotating character or a UI transition can blur the profile
@@ -120,6 +141,26 @@ class GiftReader(RewardsReader):
         if at("银河商港"):
             return Page("shop")
         return None
+
+    @staticmethod
+    def _locked(words):
+        """A locked partner shows a banner where the profile stats would be."""
+        return any(abs(cx - 281) <= 230 and abs(cy - 332) <= 34
+                   and "尚未解锁" in text for text, cx, cy in words.words)
+
+    def locked_detail(self, frame):
+        """Describe a locked partner by its avatar slot and unlock hint.
+
+        The name in the top-left banner is blurred on this page, so the
+        record kept for the user is the highlighted avatar slot plus the
+        unlock hint the game prints under the banner.
+        """
+        hint = _one([text for text, cx, cy in
+                     self.words(frame, 60, 358, 520, 402,
+                                threshold=self.PROFILE_STRICT_THRESHOLD)
+                     if "解锁" in text])
+        slot = _selected_slot(frame)
+        return "，".join(filter(None, [f"第 {slot} 位" if slot else "", hint]))
 
     def _profile(self, frame, words, soft=False):
         """Recognise the partner profile without relying on the corner label.
