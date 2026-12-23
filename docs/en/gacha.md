@@ -5,6 +5,12 @@
 !!! info "Scope"
     Syncing targets the **Windows China mainland client**. The client must be installed and have been signed in on this PC. The game does not need to stay on a particular screen: the page does not read game frames. Syncing may fail when the official login state expires, the client or API changes, or the network is unavailable; sign in to the game again or retry later. Importing does not require the client.
 
+## Display
+
+The page uses original monochrome line icons and cards that follow the light or dark theme to distinguish the five pools, overview figures, and 5★ results. It shows no character portraits and neither uses nor downloads game artwork. Each pool card emphasizes current pity and progress; the 5★ history labels results as UP, Off-rate, or Standard and shows both the pool's 5★ interval and the limited pool's UP interval. Narrower windows rearrange the pool cards into two columns or one, while the 5★ history keeps every record inside its own scrollable area.
+
+The icons, colors, and progress bars only make existing records easier to read. They do not change the definitions above and are not meant to reproduce in-game rarity colors, pity presentation, or drop probabilities.
+
 ## Getting records
 
 - **Sync official records** runs only after you click the button. The page reads login information saved by the installed official client, asks the official China mainland login and gacha services for Break Records from the five known pools, and merges them into local storage. Login tokens stay in memory only during the sync: they are not written to record files, shown in the UI, or logged. This page does not send records to NekoGame or another third party.

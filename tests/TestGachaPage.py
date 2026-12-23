@@ -1,6 +1,13 @@
 import unittest
 
-from src.gacha_page import UNKNOWN, _number, display_event_rows, display_pool_rows, pity_text
+from src.gacha_page import (
+    UNKNOWN,
+    _number,
+    display_event_rows,
+    display_pool_rows,
+    pity_text,
+    responsive_columns,
+)
 from src.ui_text import tr as _tr
 
 
@@ -58,6 +65,28 @@ class GachaPageFormattingTest(unittest.TestCase):
         self.assertEqual(rows[2][4], _tr("常驻", "Standard"))
         self.assertEqual(rows[2][6], UNKNOWN)
         self.assertTrue(all(len(row) == 7 for row in rows))
+
+
+class GachaResponsiveGridTest(unittest.TestCase):
+    def test_grid_uses_the_widest_complete_candidate(self):
+        self.assertEqual(
+            responsive_columns(1414, 260, (3, 2, 1), spacing=12, preferred_width=300), 3,
+        )
+        self.assertEqual(
+            responsive_columns(834, 236, (5, 3, 2, 1), spacing=10, preferred_width=160), 3,
+        )
+
+    def test_unsorted_duplicate_or_oversized_candidates_are_harmless(self):
+        self.assertEqual(
+            responsive_columns(700, 300, (1, 3, 2, 3, 0, -1), spacing=12, preferred_width=320), 2,
+        )
+        self.assertEqual(responsive_columns(2000, 10, (8, 6, 4, 2), spacing=0), 8)
+
+    def test_minimum_width_wins_over_preference_and_falls_back_to_one_column(self):
+        self.assertEqual(
+            responsive_columns(450, 400, (2, 1), spacing=12, preferred_width=160), 1,
+        )
+        self.assertEqual(responsive_columns(0, 400, (3, 2, 1), spacing=12), 1)
 
 
 if __name__ == "__main__":

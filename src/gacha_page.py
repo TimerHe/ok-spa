@@ -6,45 +6,54 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QStandardPaths, QThread, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QComboBox, QFileDialog, QHBoxLayout, QHeaderView,
-    QMessageBox, QSizePolicy, QTableWidget, QTableWidgetItem, QVBoxLayout,
-    QWidget,
+    QApplication, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
+    QMessageBox, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from ok.ui.qt.kit import Button, Card, Label
 from ok.ui.qt.widget.CustomTab import CustomTab
 
 from src import gacha_analysis
+from src.gacha_visuals import (
+    GachaEmptyState, GachaEventRow, GachaHero, GachaIconTile, GachaMetricCard,
+    GachaPoolCard, GachaSectionHeader,
+)
 from src.gacha_store import GachaStore, GachaStoreError
 from src.silver_gacha_api import SilverGachaError, sync_all
 from src.ui_text import tr as _tr
 
 UNKNOWN = "—"
 
-_POOL_COLUMNS = (
-    ("卡池", "Pool"),
-    ("抽数", "Pulls"),
-    ("五星", "5★"),
-    ("其中UP", "UP 5★"),
-    ("四星", "4★"),
-    ("当前垫抽", "Current pity"),
-    ("平均出金", "Avg pulls / 5★"),
-)
-_EVENT_COLUMNS = (
-    ("时间", "Time"),
-    ("卡池", "Pool"),
-    ("角色 / 动机", "Character / Motive"),
-    ("类型", "Type"),
-    ("结果", "Result"),
-    ("出金间隔", "Pulls since last 5★"),
-    ("UP 间隔", "Pulls since last UP"),
-)
-
 
 def _number(value) -> str:
     if value is None:
         return UNKNOWN
     return f"{float(value):.2f}"
+
+
+def responsive_columns(
+    available: int,
+    minimum_width: int,
+    candidates: tuple[int, ...],
+    *,
+    spacing: int = 0,
+    preferred_width: int = 0,
+) -> int:
+    """Pick the widest candidate whose cells still show their full contents.
+
+    ``minimum_width`` is the widest child's real minimum size hint. The optional
+    preferred width keeps a grid readable before it reaches that hard limit;
+    it never overrides the minimum-width guard.
+    """
+
+    slot_width = max(1, int(minimum_width), int(preferred_width))
+    for columns in sorted(set(candidates), reverse=True):
+        if columns < 1:
+            continue
+        needed = columns * slot_width + (columns - 1) * spacing
+        if needed <= available:
+            return columns
+    return 1
 
 
 def pity_text(stats: dict) -> str:
@@ -134,34 +143,13 @@ class GachaPage(CustomTab):
         self._sync_worker: _SyncWorker | None = None
         self._sync_cancelled = False
         self._summary: dict = gacha_analysis.summarise([])
+        self._pool_cards: list[GachaPoolCard] = []
         self._build_ui()
         app = QApplication.instance()
         if app is not None:
             app.aboutToQuit.connect(self.shutdown)
 
     # -- construction ---------------------------------------------------------
-    def _stat_card(self, caption: str) -> tuple[Card, Label]:
-        card = Card(self.content)
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(12, 8, 12, 8)
-        layout.setSpacing(2)
-        caption_label = Label(caption, "caption", card)
-        value_label = Label(UNKNOWN, "display", card)
-        layout.addWidget(caption_label)
-        layout.addWidget(value_label)
-        return card, value_label
-
-    def _table(self, parent, name: str, columns: tuple) -> QTableWidget:
-        table = QTableWidget(0, len(columns), parent)
-        table.setObjectName(name)
-        table.setHorizontalHeaderLabels([_tr(zh, en) for zh, en in columns])
-        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        table.verticalHeader().setVisible(False)
-        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        table.horizontalHeader().setStretchLastSection(True)
-        return table
-
     def _build_ui(self) -> None:
         self.content = QWidget(self.view)
         self.content.setObjectName("gachaContent")
@@ -169,26 +157,31 @@ class GachaPage(CustomTab):
         self.vBoxLayout.addWidget(self.content, 1)
         root = QVBoxLayout(self.content)
         root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(10)
+        root.setSpacing(14)
 
-        root.addWidget(Label(_tr("抽卡分析", "Gacha Analysis"), "title", self.content))
-        intro = Label(
+        self.hero = GachaHero(
+            _tr("星轨回望", "Starfall Retrospective"),
             _tr(
-                "从《白银之城》国服客户端已登录的账号读取「破幕记录」，也可导入已有的 JSON 记录。"
-                "统计只根据已有记录计算：不会估算抽卡概率，也不会把缺失的历史当成 0 垫抽。"
-                "记录仅保存在本机，同步只在你点击按钮后进行；本页不会操作游戏。",
-                "Reads the in-game Break Records for the signed-in China mainland Windows client, "
-                "or imports an existing JSON export. All figures come from recorded history only: "
-                "no drop probabilities are estimated, and missing earlier history is never treated "
-                "as zero pity. Records stay on this PC, and syncing starts only when you click.",
+                "从《白银之城》国服客户端读取「破幕记录」，或导入 NekoGame / UIGF 风格的 JSON。"
+                "这里只回望已经发生的历史：不估算概率，不把缺失的过去当作 0 垫抽。"
+                "抽卡记录只留在本机，同步只在你点击后开始，本页不会操作游戏。",
+                "Reads the in-game Break Records from the signed-in China mainland Windows client, "
+                "or imports NekoGame / UIGF-style JSON. This page reflects recorded history only: "
+                "no drop probabilities are guessed, and missing earlier records never become zero "
+                "pity. Records stay on this PC, syncing starts only on your click, and this page "
+                "never controls the game.",
             ),
-            "secondary", self.content, word_wrap=True,
+            self.content,
         )
-        intro.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        root.addWidget(intro)
+        root.addWidget(self.hero)
 
-        controls = QWidget(self.content)
-        bar = QHBoxLayout(controls)
+        controls = Card(self.content)
+        self.controls = controls
+        controls.setObjectName("gachaControlsCard")
+        controls_layout = QVBoxLayout(controls)
+        controls_layout.setContentsMargins(14, 11, 14, 11)
+        controls_layout.setSpacing(8)
+        bar = QHBoxLayout()
         bar.setContentsMargins(0, 0, 0, 0)
         bar.setSpacing(8)
         bar.addWidget(Label(_tr("账号", "Account"), "secondary", controls))
@@ -196,7 +189,7 @@ class GachaPage(CustomTab):
         self.account_box.setObjectName("gachaAccount")
         self.account_box.setMinimumWidth(170)
         self.account_box.currentIndexChanged.connect(self._on_account_changed)
-        bar.addWidget(self.account_box)
+        bar.addWidget(self.account_box, 1)
         self.sync_button = Button(_tr("同步官方记录", "Sync official records"), parent=controls)
         self.sync_button.setObjectName("gachaSync")
         self.sync_button.clicked.connect(self.start_sync)
@@ -209,10 +202,18 @@ class GachaPage(CustomTab):
         self.remove_button = Button(_tr("删除本机记录", "Delete local records"), parent=controls)
         self.remove_button.setObjectName("gachaRemove")
         self.remove_button.clicked.connect(self.remove_records)
-        for button in (self.sync_button, self.import_button, self.export_button, self.remove_button):
-            bar.addWidget(button)
-        bar.addStretch(1)
-        root.addWidget(controls)
+        controls_layout.addLayout(bar)
+        self._action_buttons = (
+            self.sync_button, self.import_button, self.export_button, self.remove_button,
+        )
+        self.actions_grid = QGridLayout()
+        self.actions_grid.setContentsMargins(0, 0, 0, 0)
+        self.actions_grid.setHorizontalSpacing(8)
+        self.actions_grid.setVerticalSpacing(8)
+        for column, button in enumerate(self._action_buttons):
+            self.actions_grid.addWidget(button, 0, column)
+            self.actions_grid.setColumnStretch(column, 1)
+        controls_layout.addLayout(self.actions_grid)
 
         self.status = Label(
             _tr(
@@ -221,53 +222,97 @@ class GachaPage(CustomTab):
             ),
             "secondary", self.content, word_wrap=True,
         )
+        self.status.setParent(controls)
         self.status.setObjectName("gachaStatus")
-        root.addWidget(self.status)
+        controls_layout.addWidget(self.status)
+        root.addWidget(controls)
 
         stats_row = QWidget(self.content)
-        stats_layout = QHBoxLayout(stats_row)
-        stats_layout.setContentsMargins(0, 0, 0, 0)
-        stats_layout.setSpacing(8)
-        card, self.total_label = self._stat_card(_tr("总抽数", "Total pulls"))
-        stats_layout.addWidget(card, 1)
-        card, self.five_label = self._stat_card(_tr("五星", "5★ pulls"))
-        stats_layout.addWidget(card, 1)
-        card, self.average_label = self._stat_card(_tr("平均出金抽数", "Avg pulls per 5★"))
-        stats_layout.addWidget(card, 1)
-        card, self.average_up_label = self._stat_card(_tr("平均UP抽数", "Avg pulls per UP 5★"))
-        stats_layout.addWidget(card, 1)
-        self.limited_caption = Label(_tr("限定 UP 率", "Limited UP rate"), "caption", self.content)
-        card = Card(self.content)
-        limited_layout = QVBoxLayout(card)
-        limited_layout.setContentsMargins(12, 8, 12, 8)
-        limited_layout.setSpacing(2)
-        limited_layout.addWidget(self.limited_caption)
-        self.limited_label = Label(UNKNOWN, "display", card)
-        limited_layout.addWidget(self.limited_label)
-        stats_layout.addWidget(card, 1)
+        self.stats_row = stats_row
+        self.stats_grid = QGridLayout(stats_row)
+        self.stats_grid.setContentsMargins(0, 0, 0, 0)
+        self.stats_grid.setHorizontalSpacing(10)
+        self.stats_grid.setVerticalSpacing(10)
+        self._metric_cards = []
+        card = GachaMetricCard(_tr("总抽数", "Total pulls"), "pulls", "violet", stats_row)
+        self.total_label = card.value_label
+        self._metric_cards.append(card)
+        card = GachaMetricCard(_tr("五星", "5★ pulls"), "star", "gold", stats_row)
+        self.five_label = card.value_label
+        self._metric_cards.append(card)
+        card = GachaMetricCard(
+            _tr("平均出金抽数", "Avg pulls per 5★"), "rate", "gold", stats_row,
+        )
+        self.average_label = card.value_label
+        self._metric_cards.append(card)
+        card = GachaMetricCard(
+            _tr("平均UP抽数", "Avg pulls per UP 5★"), "spark", "violet", stats_row,
+        )
+        self.average_up_label = card.value_label
+        self._metric_cards.append(card)
+        card = GachaMetricCard(_tr("限定 UP 率", "Limited UP rate"), "up", "accent", stats_row)
+        self.limited_caption = card.caption_label
+        self.limited_label = card.value_label
+        self._metric_cards.append(card)
+        for column, card in enumerate(self._metric_cards):
+            self.stats_grid.addWidget(card, 0, column)
+            self.stats_grid.setColumnStretch(column, 1)
         root.addWidget(stats_row)
 
-        self.pools_title = Label(_tr("各卡池统计", "Stats by pool"), "subtitle", self.content)
-        root.addWidget(self.pools_title)
-        self.pool_card = Card(self.content)
-        pool_layout = QVBoxLayout(self.pool_card)
-        pool_layout.setContentsMargins(8, 8, 8, 8)
-        self.pool_table = self._table(self.pool_card, "gachaPoolTable", _POOL_COLUMNS)
-        self.pool_table.setMinimumHeight(170)
-        pool_layout.addWidget(self.pool_table)
+        self.pool_header = GachaSectionHeader(
+            _tr("卡池一览", "Pool overview"),
+            _tr("出金节奏 · UP 表现 · 当前垫抽", "5★ pace · UP results · current pity"),
+            "debut", "gold", self.content,
+        )
+        self.pools_title = self.pool_header.title_label
+        root.addWidget(self.pool_header)
+        self.pool_card = QWidget(self.content)
+        self.pool_card.setObjectName("gachaPoolArea")
+        self.pool_grid = QGridLayout(self.pool_card)
+        self.pool_grid.setContentsMargins(0, 0, 0, 0)
+        self.pool_grid.setHorizontalSpacing(12)
+        self.pool_grid.setVerticalSpacing(12)
         root.addWidget(self.pool_card)
 
-        self.events_title = Label(_tr("五星明细", "5★ history"), "subtitle", self.content)
-        root.addWidget(self.events_title)
-        self.event_card = Card(self.content)
+        self.events_header = GachaSectionHeader(
+            _tr("五星轨迹", "5★ trail"),
+            _tr("最近出金在上方 · 悬停查看完整间隔", "Newest first · hover for full intervals"),
+            "spark", "gold", self.content,
+        )
+        self.events_title = self.events_header.title_label
+        root.addWidget(self.events_header)
+        self.event_card = QWidget(self.content)
+        self.event_card.setObjectName("gachaEventArea")
         self.event_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         event_layout = QVBoxLayout(self.event_card)
-        event_layout.setContentsMargins(8, 8, 8, 8)
-        self.event_table = self._table(self.event_card, "gachaEventTable", _EVENT_COLUMNS)
-        self.event_table.setMinimumHeight(135)
-        event_layout.addWidget(self.event_table, 1)
+        event_layout.setContentsMargins(0, 0, 0, 0)
+        self.event_scroll = QScrollArea(self.event_card)
+        self.event_scroll.setObjectName("gachaEventScroll")
+        self.event_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.event_scroll.setWidgetResizable(True)
+        self.event_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.event_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.event_scroll.setStyleSheet(
+            "QScrollArea { background: transparent; border: none; }"
+            "QWidget#gachaEventList { background: transparent; }"
+        )
+        self.event_scroll.viewport().setStyleSheet("background: transparent;")
+        self.event_list = QWidget(self.event_scroll)
+        self.event_list.setObjectName("gachaEventList")
+        self.event_list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.event_layout = QVBoxLayout(self.event_list)
+        self.event_layout.setContentsMargins(0, 0, 8, 0)
+        self.event_layout.setSpacing(8)
+        self.event_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.event_scroll.setWidget(self.event_list)
+        event_layout.addWidget(self.event_scroll)
         root.addWidget(self.event_card, 1)
 
+        notes = QWidget(self.content)
+        notes_layout = QHBoxLayout(notes)
+        notes_layout.setContentsMargins(0, 2, 0, 0)
+        notes_layout.setSpacing(10)
+        notes_layout.addWidget(GachaIconTile("info", "neutral", 30, notes), 0, Qt.AlignmentFlag.AlignTop)
         self.footnote = Label(
             _tr(
                 "「出金间隔」按卡池内每抽累计，出五星后归零；限定 UP 卡的「UP 间隔」只在抽到 UP 五星后归零。"
@@ -281,22 +326,124 @@ class GachaPage(CustomTab):
                 "per 5★ and per UP 5★ only count completed in-pool windows ending at that target, not "
                 "ongoing pity, and can be low when earlier history is missing.",
             ),
-            "caption", self.content, word_wrap=True,
+            "caption", notes, word_wrap=True,
         )
         self.footnote.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        root.addWidget(self.footnote)
+        notes_layout.addWidget(self.footnote, 1)
+        root.addWidget(notes)
 
     # -- data / rendering -----------------------------------------------------
-    def _fill_table(self, table: QTableWidget, rows: list[list[str]]) -> None:
-        table.setRowCount(0)
-        table.setRowCount(len(rows))
-        for row_index, row in enumerate(rows):
-            for column, text in enumerate(row):
-                item = QTableWidgetItem(str(text))
-                item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-                if column:
-                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                table.setItem(row_index, column, item)
+    @staticmethod
+    def _clear_layout(layout) -> None:
+        while layout.count():
+            item = layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.hide()
+                widget.deleteLater()
+
+    def _arrange_pool_cards(self) -> None:
+        if not self._pool_cards or not hasattr(self, "pool_grid"):
+            return
+        available = max(0, self.viewport().width() - 56)
+        minimum_width = max(card.minimumSizeHint().width() for card in self._pool_cards)
+        candidates = tuple(c for c in (3, 2, 1) if c <= len(self._pool_cards))
+        columns = responsive_columns(
+            available, minimum_width, candidates, spacing=12, preferred_width=300,
+        )
+        while self.pool_grid.count():
+            self.pool_grid.takeAt(0)
+        for index, card in enumerate(self._pool_cards):
+            self.pool_grid.addWidget(card, index // columns, index % columns)
+        for column in range(max(3, len(self._pool_cards))):
+            self.pool_grid.setColumnStretch(column, 1 if column < columns else 0)
+
+    def _arrange_metric_cards(self) -> None:
+        if not self._metric_cards or not hasattr(self, "stats_grid"):
+            return
+        available = max(0, self.viewport().width() - 56)
+        minimum_width = max(card.minimumSizeHint().width() for card in self._metric_cards)
+        columns = responsive_columns(
+            available, minimum_width, (5, 3, 2, 1), spacing=10, preferred_width=160,
+        )
+        while self.stats_grid.count():
+            self.stats_grid.takeAt(0)
+        for index, card in enumerate(self._metric_cards):
+            self.stats_grid.addWidget(card, index // columns, index % columns)
+        for column in range(5):
+            self.stats_grid.setColumnStretch(column, 1 if column < columns else 0)
+
+    def _arrange_action_buttons(self) -> None:
+        if not hasattr(self, "actions_grid"):
+            return
+        available = max(0, self.viewport().width() - 56 - 28)
+        widths = [button.sizeHint().width() for button in self._action_buttons]
+        columns = responsive_columns(
+            available, max(widths), (4, 2, 1), spacing=8,
+        )
+        while self.actions_grid.count():
+            self.actions_grid.takeAt(0)
+        for index, button in enumerate(self._action_buttons):
+            self.actions_grid.addWidget(button, index // columns, index % columns)
+        for column in range(len(self._action_buttons)):
+            self.actions_grid.setColumnStretch(column, 1 if column < columns else 0)
+
+    def _render_pools(self, summary: dict) -> None:
+        self._clear_layout(self.pool_grid)
+        self._pool_cards = []
+        pools = summary.get("pools", [])
+        if not pools:
+            for column in range(3):
+                self.pool_grid.setColumnStretch(column, 0)
+            self.pool_header.set_count("")
+            self.pool_grid.addWidget(GachaEmptyState(
+                _tr("卡池尚未点亮", "No pools to show yet"),
+                _tr(
+                    "同步官方记录或导入 JSON 后，各卡池的出金节奏与垫抽会陈列在这里。",
+                    "Sync official records or import JSON to see each pool's 5★ pace and pity here.",
+                ),
+                self.pool_card,
+            ), 0, 0)
+            return
+        for stats in pools:
+            self._pool_cards.append(GachaPoolCard(stats, self.pool_card))
+        self.pool_header.set_count(_tr("{n} 个卡池", "{n} pools").format(n=len(pools)))
+        self._arrange_pool_cards()
+
+    def _render_events(self, summary: dict) -> None:
+        self._clear_layout(self.event_layout)
+        self.event_rows = []
+        events = summary.get("five_star_events", [])
+        if not events:
+            has_records = bool(summary.get("total_pulls"))
+            self.event_layout.addWidget(GachaEmptyState(
+                _tr("还没有五星记录", "No 5★ records yet") if has_records
+                else _tr("星轨尚未启程", "Your star trail has not begun"),
+                _tr(
+                    "继续抽取后，这里会记录每一次出金的间隔与 UP 结果。",
+                    "Your next 5★ will be traced here with its interval and UP result.",
+                ) if has_records else _tr(
+                    "先同步官方记录，或导入一份已有的抽卡 JSON。第一颗五星会出现在这里。",
+                    "Sync official records or import an existing gacha JSON. Your first 5★ will appear here.",
+                ),
+                self.event_list,
+            ))
+            self.event_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.event_scroll.setFixedHeight(166)
+            self.events_header.set_count("")
+            return
+        hard_by_pool = {
+            stats.get("pool_id"): stats.get("hard_pity") for stats in summary.get("pools", [])
+        }
+        for event in events:
+            row = GachaEventRow(
+                event, hard_by_pool.get(event.get("pool_id")), self.event_list,
+            )
+            self.event_rows.append(row)
+            self.event_layout.addWidget(row)
+        self.event_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.event_scroll.setFixedHeight(min(520, 12 + len(events) * 84))
+        self.events_header.set_count(_tr("{n} 条记录", "{n} records").format(n=len(events)))
 
     def current_uid(self) -> str:
         return str(self.account_box.currentData() or "")
@@ -353,9 +500,10 @@ class GachaPage(CustomTab):
             _tr("限定 UP 率（{up}/{total}）", "Limited UP rate ({up}/{total})").format(
                 up=summary["limited_up"], total=summary["limited_up"] + summary["limited_off"],
             )
-        )
-        self._fill_table(self.pool_table, display_pool_rows(summary))
-        self._fill_table(self.event_table, display_event_rows(summary))
+            )
+        self._arrange_metric_cards()
+        self._render_pools(summary)
+        self._render_events(summary)
         has_records = bool(summary["total_pulls"])
         self.export_button.setEnabled(has_records and self._sync_worker is None)
         self.remove_button.setEnabled(bool(self.current_uid()) and self._sync_worker is None)
@@ -366,6 +514,16 @@ class GachaPage(CustomTab):
         if not self._loaded:
             self._refresh_accounts()
             self.refresh()
+        self._arrange_all()
+
+    def _arrange_all(self) -> None:
+        self._arrange_pool_cards()
+        self._arrange_metric_cards()
+        self._arrange_action_buttons()
+
+    def resizeEvent(self, event):  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        self._arrange_all()
 
     # -- sync -----------------------------------------------------------------
     def _set_sync_controls(self, busy: bool) -> None:
@@ -377,6 +535,7 @@ class GachaPage(CustomTab):
         self.import_button.setEnabled(not busy)
         self.export_button.setEnabled(not busy and self._summary.get("total_pulls", 0) > 0)
         self.remove_button.setEnabled(not busy and bool(self.current_uid()))
+        self._arrange_action_buttons()
 
     def start_sync(self):
         if self._sync_worker is not None:
