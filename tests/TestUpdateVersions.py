@@ -61,11 +61,14 @@ def patched_updater():
 
 
 class TestAppendedBetaOrder(unittest.TestCase):
-    def test_beta_builds_follow_their_released_base(self):
-        chain = ['v0.14', 'v0.15', 'v0.15beta1', 'v0.15beta2', 'v0.15beta10', 'v0.16']
+    def test_beta_builds_precede_their_stable_base(self):
+        chain = ['v0.14', 'v0.15beta1', 'v0.15beta2', 'v0.15beta10', 'v0.15', 'v0.16beta1', 'v0.16']
         for older, newer in zip(chain, chain[1:]):
             self.assertTrue(uv.is_greater_version(newer, older), f'{newer} should be newer than {older}')
             self.assertFalse(uv.is_greater_version(older, newer), f'{older} should be older than {newer}')
+        self.assertFalse(uv.is_greater_version('v1.0.1beta1', 'v1.0.1'))
+        self.assertTrue(uv.is_greater_version('v1.0.1', 'v1.0.1beta1'))
+        self.assertTrue(uv.is_greater_version('v1.0.2beta1', 'v1.0.1'))
 
     def test_legacy_prereleases_still_sort_before_their_base(self):
         self.assertTrue(uv.is_greater_version('v0.1.4-beta.1', 'v0.1.3'))
@@ -80,11 +83,11 @@ class TestAppendedBetaOrder(unittest.TestCase):
             self.assertFalse(uv.is_greater_version(invalid, 'v0.15'))
             self.assertFalse(uv.is_greater_version('v0.15beta1', invalid))
 
-    def test_sort_puts_newest_test_builds_first(self):
-        tags = ['v0.15', 'v0.15beta2', 'v0.15beta10', 'v0.15beta1', 'v0.16', 'notes']
+    def test_sort_puts_each_release_after_its_test_builds(self):
+        tags = ['v0.15', 'v0.15beta2', 'v0.15beta10', 'v0.15beta1', 'v0.16beta1', 'v0.16', 'notes']
         self.assertEqual(
             uv.sort_version_tags(tags),
-            ['v0.16', 'v0.15beta10', 'v0.15beta2', 'v0.15beta1', 'v0.15'],
+            ['v0.16', 'v0.16beta1', 'v0.15', 'v0.15beta10', 'v0.15beta2', 'v0.15beta1'],
         )
 
     def test_install_patches_pyappify_relation_and_entry_order(self):
@@ -107,26 +110,38 @@ class TestAppendedBetaOrder(unittest.TestCase):
         try:
             uv._installed = False
             uv.install_update_versions()
-            self.assertEqual(package_update._relation('v0.15beta1', 'v0.15'), 'newer')
-            self.assertEqual(package_update._relation('v0.15', 'v0.15beta1'), 'older')
+            self.assertEqual(package_update._relation('v0.15beta1', 'v0.15'), 'older')
+            self.assertEqual(package_update._relation('v0.15', 'v0.15beta1'), 'newer')
             self.assertEqual(package_update._relation('v0.15beta2', 'v0.15beta1'), 'newer')
             self.assertEqual(package_update._relation('v0.15beta1', 'v0.15beta1'), 'current')
-            entries = package_update._entries(
-                {
-                    'v0.15': ['stable'],
-                    'v0.15beta1': ['first test'],
-                    'v0.15beta2': ['second test'],
-                    'v0.15beta10': ['tenth test'],
-                },
-                'v0.15',
-                10,
-            )
+            notes = {
+                'v0.15': ['stable'],
+                'v0.15beta1': ['first test'],
+                'v0.15beta2': ['second test'],
+                'v0.15beta10': ['tenth test'],
+                'v0.16beta1': ['next line test'],
+            }
+            entries = package_update._entries(notes, 'v0.15', 10)
             self.assertEqual(
                 [entry['version'] for entry in entries],
-                ['v0.15beta10', 'v0.15beta2', 'v0.15beta1', 'v0.15'],
+                ['v0.16beta1', 'v0.15', 'v0.15beta10', 'v0.15beta2', 'v0.15beta1'],
             )
-            self.assertEqual(entries[0]['relation'], 'newer')
-            self.assertEqual(entries[-1]['relation'], 'current')
+            by_version = {entry['version']: entry['relation'] for entry in entries}
+            self.assertEqual(by_version['v0.15'], 'current')
+            self.assertEqual(by_version['v0.15beta1'], 'older')
+            self.assertEqual(by_version['v0.15beta10'], 'older')
+            self.assertEqual(by_version['v0.16beta1'], 'newer')
+            beta_entries = package_update._entries(notes, 'v0.15beta1', 10)
+            beta_by_version = {entry['version']: entry['relation'] for entry in beta_entries}
+            self.assertEqual(beta_by_version['v0.15'], 'newer')
+            self.assertEqual(beta_by_version['v0.15beta2'], 'newer')
+            self.assertEqual(beta_by_version['v0.15beta10'], 'newer')
+            self.assertEqual(beta_by_version['v0.16beta1'], 'newer')
+            available = [
+                entry['version'] for entry in beta_entries
+                if entry.get('kind') == 'tag' and beta_by_version[entry['version']] in ('newer', 'current')
+            ]
+            self.assertEqual(available, ['v0.16beta1', 'v0.15', 'v0.15beta10', 'v0.15beta2', 'v0.15beta1'])
             self.assertEqual(versions.version_tag_key('v0.15beta1')[4], 2)
             self.assertFalse(versions.is_release_version('v0.15beta1'))
             self.assertTrue(versions.is_release_version('v0.15'))

@@ -1,14 +1,15 @@
 """Make pyappify understand ok-spa's appended-beta test version tags.
 
-Stable tags are ``vX.Y`` / ``vX.Y.Z``; test builds keep that stable version
-number and append ``betaN`` (``v0.15beta1``, ``v0.15beta2`` ...).  pyappify
-1.0.30 cannot compare such suffixes and orders every prerelease before its
-base release, so the update card would show test builds as "other"/older.
+Stable tags are ``vX.Y`` / ``vX.Y.Z``; test builds lead up to that stable
+version, keep its number and append ``betaN`` (``v0.15beta1``,
+``v0.15beta2`` ...).  pyappify 1.0.30 cannot compare such suffixes, so the
+update card would show test builds as "other"/older instead of recognising
+both betas and their final stable release as updates.
 
 This module rebinds pyappify's version comparison and ordering at startup.
 Tags are ordered by numeric version, then by channel:
 
-    v0.15 < v0.15beta1 < v0.15beta2 < v0.16
+    v0.14 < v0.15beta1 < v0.15beta2 < v0.15 < v0.16beta1 < v0.16
 
 Standard legacy tags (for example ``v0.1.4-beta.1``) still sort before their
 base release, so upgrades from the old scheme work as well.  Whether a tag is
@@ -50,11 +51,11 @@ def version_order_key(version):
     text = version.strip()
     match = _APPENDED_BETA_RE.fullmatch(text)
     if match:
-        # Test builds released after the stable version they are based on.
-        return _base_key(match.group(1)) + (1, int(match.group(2)))
+        # Test builds precede the stable version they lead up to.
+        return _base_key(match.group(1)) + (0, int(match.group(2)))
     match = _PLAIN_RE.fullmatch(text)
     if match:
-        return _base_key(match.group(1)) + (0, 0)
+        return _base_key(match.group(1)) + (1, 0)
     try:
         from pyappify.versions import version_tag_key
         standard = version_tag_key(text)

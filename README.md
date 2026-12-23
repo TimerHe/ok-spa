@@ -57,6 +57,8 @@ ok-spa 将游戏中的重复操作整理成可以随时暂停和停止的任务�
 - **希尔伯特旅馆（实验性）**：自动完成一轮旅馆流程——从大世界或主菜单进入活动（大世界启动时会先按 `Esc` 打开主菜单）、按设置选择目标难度、登记入住、逐房间寻找战斗门并完成简化战斗与战后选卡，随后按「最终住宿激励」设置领取双倍（默认，消耗 120 精力）、单倍领取（消耗 60 精力）或放弃、关闭奖励弹窗并从结算页退出。只用数字键 2 选固定位置中间卡（不点击卡面），不购买物品或体力、不重试失败战斗；遇到不处理的页面或无法确认的界面时会停下并保存截图。仅支持简体中文界面和 16:9 画面；目前只有离线测试与录屏标注，尚未完成可交互的真机端到端验证，详见[希尔伯特旅馆](https://yibotvt.github.io/docs/hotel/)。
 - **自动兑换兑换码**：手动启动后依次点击设置 > 账户，再点击兑换码行右侧的「前往」进入界面，依次输入并提交在线有效兑换码、四个内置兑换码和可自定义补充的兑换码。输入后先核对输入框文字，只有游戏明确提示兑换成功才记为成功；奖励通过游戏内邮件发放。需要简体中文界面与 16:9 前台窗口。
 
+- **抽卡分析（侧栏页）**：独立的本地统计页，不启动任务、不操作游戏。点击「同步官方记录」后会读取本机《白银之城》国服客户端已登录账号的登录态，向官方国服服务读取五个已知卡池的破幕记录；也可导入本页导出的 JSON、NekoGame 或 silverpalace UIGF 风格记录。页面显示总抽数、五星数、平均出金、限定 UP 率、各池当前垫抽与五星明细；缺失历史显示为「≥n」下界或「记录异常」，不会当成 0 垫抽，也不估算概率。登录令牌仅同步期间驻留内存；记录按账号保存在 `reports/gacha/`，可导出或删除本机副本。详见[抽卡分析](https://yibotvt.github.io/docs/gacha/)。
+
 > **实验性功能提示：** 自动历练与希尔伯特旅馆目前仅有离线测试，尚未完成真实游戏验证；希尔伯特旅馆已按录屏补齐开战、简化战斗、战后选卡和住宿激励结算退出，但交互仍需实机确认。OCR 签到与邮件一键领取默认关闭，也尚未完成当前客户端的实机校准。
 
 ### 常驻辅助
@@ -87,7 +89,7 @@ ok-spa 将游戏中的重复操作整理成可以随时暂停和停止的任务�
 
 [官网](https://yibotvt.github.io/)提供完整的中英文文档。常用入口：
 
-- 任务指南：[任务一览](https://yibotvt.github.io/docs/tasks/) · [日常任务与自动历练](https://yibotvt.github.io/docs/daily/) · [城市地产收益](https://yibotvt.github.io/docs/estate/) · [咖啡工坊](https://yibotvt.github.io/docs/coffee/) · [红藤卡牌](https://yibotvt.github.io/docs/cardgame/) · [希尔伯特旅馆](https://yibotvt.github.io/docs/hotel/) · [自动兑换兑换码](https://yibotvt.github.io/docs/redeem/)
+- 任务与工具指南：[任务一览](https://yibotvt.github.io/docs/tasks/) · [日常任务与自动历练](https://yibotvt.github.io/docs/daily/) · [城市地产收益](https://yibotvt.github.io/docs/estate/) · [咖啡工坊](https://yibotvt.github.io/docs/coffee/) · [红藤卡牌](https://yibotvt.github.io/docs/cardgame/) · [希尔伯特旅馆](https://yibotvt.github.io/docs/hotel/) · [自动兑换兑换码](https://yibotvt.github.io/docs/redeem/) · [抽卡分析](https://yibotvt.github.io/docs/gacha/)
 - [设置与配置](https://yibotvt.github.io/docs/configuration/)：游戏路径、画面与输入、模板管理、隐私遮罩、版本更新
 - [常见问题](https://yibotvt.github.io/docs/faq/)：使用疑问、风险说明与反馈方式
 - [开发与发布](https://yibotvt.github.io/docs/development/)：源码运行、测试、架构边界、模板适配、MCP 调试与发布流程
