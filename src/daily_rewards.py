@@ -814,3 +814,19 @@ def report_text(report):
         lines.append(f"Stopped: {report.reason}")
     lines.extend(report.notes)
     return "\n".join(lines)
+
+
+def confirm_world(task):
+    """Read-only world-HUD check used before an optional post-daily game close.
+
+    Returns True only when the current frame is confirmed to be the world HUD
+    by the same readers the rewards runner uses.  Never clicks or changes the
+    task state; any failure is an unconfirmed world.
+    """
+    try:
+        image = normalize_frame(task.next_frame())
+        if image is None:
+            return False
+        return bool(DailyRewardsRunner(TaskRewardsSession(task))._is_world(image))
+    except Exception:
+        return False

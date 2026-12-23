@@ -25,9 +25,12 @@ from src.daily_plan import (
     STEP_BY_ID, STEP_CONFIG_KEYS, VERSION_KEY, enabled_steps, execution_groups,
     migrate_plan, step_reason_key, step_state_key, upgrade_order, validate_order,
 )
-from src.daily_rewards import DailyRewardsRunner, TaskRewardsSession, report_text
+from src.daily_rewards import DailyRewardsRunner, TaskRewardsSession, confirm_world, report_text
 from src.diagnostic_log import record_diagnostic
 from src.event_log import record_event
+from src.game_close import (
+    CLOSE_AFTER_DAILY_KEY, FORCE_CLOSE_AFTER_TIMEOUT_KEY, close_game_after_daily, close_message,
+)
 from src import gift_plan, training_options, training_queue
 from src.training import TrainingReport, TrainingRunner, training_report_text
 from src.task_icons import task_icon
@@ -73,6 +76,12 @@ class AutoDailyTask(AutoEstateTask):
         self.default_config[gift_plan.PLAN_KEY] = gift_plan.defaults()
         self.config_type[gift_plan.PLAN_KEY] = {"hidden": True}
         self.config_description[gift_plan.SWITCH] = "Configure recipients and gift limits in Daily Tasks."
+        # Post-daily game shutdown: both opt-in, off by default, never part of
+        # the daily plan (_PLAN_KEYS) so plan resets cannot change them.
+        self.default_config.update({
+            CLOSE_AFTER_DAILY_KEY: False,
+            FORCE_CLOSE_AFTER_TIMEOUT_KEY: False,
+        })
         training_options.configure(self)
         training_queue.configure(self)
         self.config_description.update({
@@ -123,6 +132,18 @@ class AutoDailyTask(AutoEstateTask):
                                          "another battle. A balance equal to the reserve is not "
                                          "enough to enter, and the reserve is never spent. 0 "
                                          "keeps the previous behaviour.",
+            CLOSE_AFTER_DAILY_KEY: "Opt-in. Only after the whole daily run is completed and "
+                                   "the world HUD is confirmed, ask the game process started "
+                                   "by this ok-spa run to close. Only the process lease "
+                                   "recorded by the launcher is eligible: a game that was "
+                                   "already running, was recovered without a lease, or was "
+                                   "started by a child session is never touched. Off by default.",
+            FORCE_CLOSE_AFTER_TIMEOUT_KEY: "Opt-in; only takes effect together with Close Game "
+                                           "After Daily Tasks. If the game has not exited "
+                                           "after the graceful wait and no exit dialog is "
+                                           "open, terminate only that single leased game "
+                                           "process. Never acts while a dialog is present. "
+                                           "Off by default.",
         })
         # Plan-internal fields stay hidden in task settings. The task itself is
         # kept in the executor for scheduling but is not shown as a manual card.
@@ -657,6 +678,35 @@ class AutoDailyTask(AutoEstateTask):
         report["message"] = message
         # Keep the task return value tied to the aggregate report, not just one click.
         success = bool(report["success"])
+        if success:
+            # Optional post-daily shutdown.  It runs only after the daily
+            # result is final, and whatever happens here must never change
+            # that result: failures are recorded in report["close_game"] only.
+            close_block = None
+            try:
+                close_block = close_game_after_daily(
+                    self, report=report, world_check=lambda: confirm_world(self),
+                )
+            except Exception as error:
+                logger.info(f"Game close after daily stopped unexpectedly ({type(error).__name__}).")
+                close_block = {
+                    "outcome": "skipped_internal_error",
+                    "attempted": False,
+                    "forced": False,
+                    "pid": None,
+                    "verified_exit": False,
+                    "actions": [],
+                    "reason": type(error).__name__,
+                }
+            if close_block is not None:
+                report["close_game"] = close_block
+                note = close_message(close_block)
+                if note:
+                    parts.append(note)
+                    message = f"Daily Automation · {status}\n" + "\n".join(parts[1:])
+                    report["message"] = message
+                else:
+                    logger.info(f"Game close after daily skipped: {close_block.get('outcome')}.")
         if not cancelled and task_is_disabled(self):
             # Frame reading and report assembly can also yield to the UI.  The
             # final stop check happens before any notification or report save.
