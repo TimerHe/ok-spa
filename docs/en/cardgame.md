@@ -1,6 +1,6 @@
 # Redvine Card Game
 
-Set `Reward Claim Limit` to 0–99 per run. Fresh installs enable `Claim Rewards` with a limit of 99; zero, disabled `Claim Rewards`, an exhausted limit or a missing balance skips the claim. Existing saved configurations keep their claim switch and limit, with a one-time upgrade notice. Inconsistent readings stop the task. Each claim costs five travel passes and counts against the limit. A [pending charge](daily.md#pending-charges) is saved before each click. An unconfirmed receipt stops the task and blocks claims and training across restarts until reviewed in task settings. Tested offline only.
+Set `Reward Claim Limit` to 0–99 per run. Fresh installs enable `Claim Rewards` with a limit of 99; zero, disabled `Claim Rewards`, an exhausted limit or a missing balance skips the claim. Existing saved configurations keep their claim switch and limit, with a one-time upgrade notice. Inconsistent readings stop the task. Each claim costs five travel passes and counts against the limit (a limit of two allows up to ten travel passes for claims). A [pending charge](daily.md#pending-charges) (category `red_vine`) is saved before each click. An unconfirmed receipt stops the task and, across restarts, keeps blocking later Redvine claims until reviewed in task settings; other categories (training, Coffee, Daily claims) are not blocked. Tested offline only.
 
 Redvine Card Game recognizes the cards in your hand and the current board, then chooses plays, discards, and in-game shop trades. It also handles settlement and character changes.
 

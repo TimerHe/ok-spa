@@ -16,9 +16,15 @@ never opened or touched.  It never buys levels, unlocks passes, confirms a
 purchase/choice dialog, runs dungeons, coffee shifts or consumables.  A claim
 whose receipt cannot be confirmed ends that section as failed and the runner
 still tries to return to the world HUD before the next section.  Every click
-re-checks stop/foreground first.  Nothing is persisted between runs: the next
-run starts from the live page state again, so an unconfirmed claim can never
-lock later runs.
+re-checks stop/foreground first.
+
+Every claim click is recorded in the durable pending-charge ledger
+(``src.pending_charges``) *before* it is sent: begin (persist the prepared
+record) -> mark dispatched (persist the ``dispatched`` phase) -> click.  Only
+a verified receipt (``_verified``) archives the record; an unknown outcome
+leaves it pending across restarts and blocks only the same claim kind
+(``CLAIM_KINDS`` maps each section to its risk group).  Unrelated sections and
+unrelated task groups keep running.
 """
 from dataclasses import dataclass, field
 import time
@@ -36,6 +42,7 @@ from src.input_timing import KEY_HOLD_SECONDS
 from src.runtime_clock import active_monotonic, wait_while_paused
 from src.task_control import is_task_cancel, task_is_disabled
 from src.frame_geometry import geometry_of, map_reference_point
+from src.pending_charges import PendingChargeError, default_ledger
 
 
 STOPPED_MESSAGE = "The task was stopped; no further input was sent."
@@ -57,7 +64,7 @@ class RewardsError(RuntimeError):
 
 @dataclass
 class RewardsReport:
-    outcome: str = "unknown"          # completed | partial | failed | stopped
+    outcome: str = "unknown"          # completed | partial | failed | blocked | stopped
     reason: str = ""
     returned_home: bool = False
     claim_confirmed: bool = False
@@ -183,9 +190,16 @@ class DailyRewardsRunner:
 
     SECTIONS = ("roam", "pass", "plan")
     SECTION_LABELS = {"roam": "城中漫游", "pass": "侦探行令", "plan": "阶段计划"}
+    #: Pending-charge ledger kind (also the blocking group) per section.
+    CLAIM_KINDS = {"roam": "daily_roam", "pass": "daily_pass", "plan": "daily_plan"}
+    CLAIM_EVIDENCE = {
+        "roam": "城中漫游任务/活跃度领取：已获得浮层、领取按钮消失或活跃度档位已领取标记",
+        "pass": "侦探行令一键收取：已获得浮层、升级浮层或对应页签红点消失",
+        "plan": "阶段计划领取：已获得浮层或红点领取按钮消失",
+    }
 
     def __init__(self, session, reader=None, stability_timeout=7.0, poll=0.13, sections=None,
-                 report_unselected=True, clock=None):
+                 report_unselected=True, clock=None, ledger=None):
         self.session = session
         self.reader = reader if reader is not None else RewardsReader(
             task=getattr(session, "task", None))
@@ -213,6 +227,8 @@ class DailyRewardsRunner:
         self.report = RewardsReport()
         self._active_claim = None
         self._last_frame = None
+        #: Durable pending-charge ledger; unit tests inject an in-memory one.
+        self.ledger = ledger if ledger is not None else default_ledger()
         task = getattr(session, "task", None)
         self._clock = clock or (lambda: active_monotonic(task))
 
@@ -258,12 +274,76 @@ class DailyRewardsRunner:
         self._check()
         self.session.click(int(x), int(y))
 
-    def _claim(self, section, label, x, y):
-        """Re-check stop/foreground, send exactly one click, remember the claim."""
-        self._check()
-        self._active_claim = {"section": section, "label": label}
+    def _claim_kind(self, section):
+        return self.CLAIM_KINDS.get(section, "daily_" + section)
+
+    def _raise_if_blocked(self, kind):
+        """Fail closed when this claim kind (or the whole ledger) is unresolved."""
+        snapshot = self.ledger.snapshot()
+        if snapshot.corrupt:
+            raise RewardsError(
+                f"待核账本损坏或不可读（{snapshot.error or '状态无效'}）；"
+                "无法确认可以安全领取，本次未点击。", code="pending_review")
+        blocked = snapshot.blocking_for(kind)
+        if blocked:
+            ids = ", ".join(str(record.get("id", "?")) for record in blocked)
+            raise RewardsError(
+                f"待核记录 {ids} 尚未核对（{kind}）；已跳过，未点击、未重放该领取，"
+                "请先在待核记录中人工核对。", code="pending_review")
+        return kind
+
+    def _check_pending(self, section):
+        """Called before navigation: a pending kind blocks only its own section."""
+        return self._raise_if_blocked(self._claim_kind(section))
+
+    def _discard_prepared(self, record_id):
+        """Withdraw a prepared record whose dispatch mark could not be persisted."""
         try:
-            self.session.click(int(x), int(y))
+            if self.ledger.withdraw(record_id):
+                self._active_claim = None
+                return "保存发送状态失败；未点击，本次领取未计入。"
+        except (PendingChargeError, OSError):
+            pass
+        return f"保存发送状态失败；未点击，待核记录 {record_id} 仍待人工核对。"
+
+    def _claim(self, section, label, x, y):
+        """Ledger first, then exactly one click: begin -> mark dispatched -> click.
+
+        The prepared record and then the ``dispatched`` mark are persisted
+        before the click.  If either write fails nothing is clicked.  Once the
+        click is attempted the record stays pending until ``_verified``
+        archives it on a real receipt, or the player archives it manually.
+        """
+        self._check()
+        kind = self._raise_if_blocked(self._claim_kind(section))
+        px, py = int(x), int(y)
+        try:
+            record = self.ledger.begin(
+                kind, task="AutoDailyTask",
+                detail={"section": section, "label": label, "point": [px, py]},
+                expected={"evidence": self.CLAIM_EVIDENCE.get(section, "")},
+                group=kind)
+        except (PendingChargeError, OSError) as exc:
+            snapshot = self.ledger.snapshot()
+            if snapshot.corrupt or snapshot.blocking_for(kind):
+                self._raise_if_blocked(kind)
+            raise RewardsError(
+                f"无法保存待核记录（{type(exc).__name__}）；未点击。",
+                code="pending_store") from exc
+        record_id = record["id"]
+        self._active_claim = {"section": section, "label": label, "record_id": record_id}
+        try:
+            marked = self.ledger.mark_dispatched(record_id)
+        except (PendingChargeError, OSError) as exc:
+            raise RewardsError(self._discard_prepared(record_id),
+                               code="pending_store") from exc
+        if not marked:
+            self._active_claim = None
+            raise RewardsError(
+                f"待核记录 {record_id} 在发送前已不在待核列表；未点击。",
+                code="pending_store")
+        try:
+            self.session.click(px, py)
         except Exception as exc:
             self._uncertain(f"claim click raised {type(exc).__name__}")
             if _is_stopped_error(exc, self.session):
@@ -273,14 +353,35 @@ class DailyRewardsRunner:
                 code="send_error")
 
     def _verified(self, evidence, note=""):
-        """Record that the screen showed the expected settlement for the active claim."""
+        """Archive the dispatched record after the screen showed the receipt.
+
+        Settling happens only here, on verified evidence.  If archiving fails
+        the record stays pending and this section stops (fail closed).
+        """
         if not self._active_claim:
             return
+        record_id = self._active_claim.get("record_id")
+        if record_id:
+            settled = False
+            try:
+                settled = self.ledger.settle(record_id)
+            except (PendingChargeError, OSError):
+                settled = False
+            if not settled:
+                self.report.claim_confirmed = True
+                self._active_claim = None
+                raise RewardsError(
+                    f"回执已确认（{evidence}），但待核记录 {record_id} 未能核销；"
+                    "记录保持待核，请人工核对并归档。", code="pending_settle")
         self.report.claim_confirmed = True
         self._active_claim = None
 
     def _uncertain(self, note=""):
-        """Forget the active claim; its outcome was not proven in this run."""
+        """Forget the active claim; its record stays pending (never auto-settled)."""
+        record_id = (self._active_claim or {}).get("record_id")
+        if record_id:
+            self.report.notes.append(
+                f"待核记录 {record_id} 保持待核（{note or 'receipt not verified'}）。")
         self._active_claim = None
 
     def _press(self, key):
@@ -576,6 +677,7 @@ class DailyRewardsRunner:
         return False, claimed
 
     def _roam(self):
+        self._check_pending("roam")
         self._note("Daily rewards · 城中漫游 (roam activity)")
         self._open_roam()
         rows = self._collect_roam_rows()
@@ -628,6 +730,7 @@ class DailyRewardsRunner:
         raise RewardsError("侦探行令 settlement did not finish.", code="pass")
 
     def _pass(self):
+        self._check_pending("pass")
         self._note("Daily rewards · 侦探行令 (battle pass)")
         self._menu("pass")
         self._page(*PASS, timeout=10.0)
@@ -693,6 +796,7 @@ class DailyRewardsRunner:
                            code="plan_receipt")
 
     def _plan(self):
+        self._check_pending("plan")
         self._note("Daily rewards · 阶段计划 (stage plan)")
         self._menu("plan")
         self._page("plan")
@@ -736,17 +840,21 @@ class DailyRewardsRunner:
                     continue
                 errors.append((name, error))
                 self.report.reasons[name] = str(error)
-                stopped = getattr(error, "code", "") == "stopped"
-                self.report.sections[name] = "stopped" if stopped else "failed"
+                code = getattr(error, "code", "")
+                stopped = code == "stopped"
+                blocked = code == "pending_review"
+                self.report.sections[name] = (
+                    "stopped" if stopped else "blocked" if blocked else "failed")
                 if self._active_claim is not None:
                     self._uncertain(str(error))
                 if stopped:
                     break
-                try:
-                    self._save_failure_diagnostic(name, error)
-                except Exception as exc:
-                    self.report.notes.append(
-                        f"Could not save the failure diagnostic for {name}: {type(exc).__name__}: {exc}")
+                if not blocked:
+                    try:
+                        self._save_failure_diagnostic(name, error)
+                    except Exception as exc:
+                        self.report.notes.append(
+                            f"Could not save the failure diagnostic for {name}: {type(exc).__name__}: {exc}")
                 # One failed section must not end the whole run.  Close whatever
                 # it left open, then continue with the next independent section.
                 try:
@@ -777,6 +885,11 @@ class DailyRewardsRunner:
             failed = {name for name, _ in errors}
             if any(getattr(error, "code", "") == "stopped" for _, error in errors):
                 self.report.outcome = "stopped"
+            elif all(getattr(error, "code", "") == "pending_review" for _, error in errors) \
+                    and not self.report.claim_confirmed:
+                # Nothing was clicked: every enabled section is waiting for
+                # pending records of its own kind to be reviewed.
+                self.report.outcome = "blocked"
             elif self.report.claim_confirmed or any(
                     name not in failed and value not in ("failed", "blocked", "stopped")
                     for name, value in self.report.sections.items()):

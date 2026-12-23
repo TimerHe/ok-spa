@@ -11,6 +11,16 @@ deliberately no bulk clear operation.
 The ledger is independent of ok-script's task config so a damaged task config
 reset cannot unlock it.  ``src.config_guard.atomic_write_json`` provides the
 same-folder temp file + replace used for crash-safe config writes.
+
+Blocking is scoped: every record carries a ``group`` (the risk class of the
+action, defaulting to ``kind``).  A pending record only blocks new charges of
+the same group, so an unresolved reward claim does not stop unrelated
+activities.  A damaged ledger (``corrupt``) still blocks every group.  Records
+written by older versions carry no ``group`` and are treated as a legacy
+wildcard that blocks all groups until reviewed.
+
+Locking is per-process only (one re-entrant lock per ledger path).  Two ok-spa
+processes sharing a config folder are not mutually excluded by this module.
 """
 from __future__ import annotations
 
@@ -50,7 +60,55 @@ class PendingSnapshot:
 
     @property
     def blocked(self) -> bool:
+        """True while anything is pending or the ledger is unreadable."""
         return self.corrupt or bool(self.pending)
+
+    def blocking_for(self, group: str) -> tuple[dict, ...]:
+        """Pending records that must block a new charge of ``group``."""
+        if not isinstance(group, str) or not group.strip():
+            raise ValueError("group must be a non-empty string")
+        key = group.strip()
+        return tuple(record for record in self.pending if record_blocks(record, key))
+
+    def blocked_for(self, group: str) -> bool:
+        """Fail-closed answer to "may ``group`` attempt a new charge now?"."""
+        return self.corrupt or bool(self.blocking_for(group))
+
+    def confirmed_count(self, kind: str | None = None, *, since: float | None = None) -> int:
+        """Confirmed claims in the archive, the ledger's own receipt count.
+
+        Only records settled as ``confirmed`` count; attempts withdrawn before
+        sending and records the player archived without proof never do.  ``kind``
+        narrows to one ledger kind, ``since`` keeps records settled at or after
+        the given epoch second.  Read-only, so schedulers can diff two calls.
+        """
+        total = 0
+        for record in self.archives:
+            if not isinstance(record, dict) or record.get("resolution") != "confirmed":
+                continue
+            if kind is not None and record.get("kind") != kind:
+                continue
+            if since is not None:
+                try:
+                    archived = float(record.get("archived_ts"))
+                except (TypeError, ValueError):
+                    continue
+                if archived < since:
+                    continue
+            total += 1
+        return total
+
+
+def record_blocks(record: dict, group: str) -> bool:
+    """Whether one pending ``record`` blocks a charge in ``group``.
+
+    Records without a ``group`` were written before scoped blocking existed;
+    they keep blocking every group until the player reviews them.
+    """
+    recorded = record.get("group") if isinstance(record, dict) else None
+    if not isinstance(recorded, str) or not recorded:
+        return True
+    return recorded == group
 
 
 def _iso(now: float | None) -> tuple[str, float]:
@@ -104,6 +162,10 @@ def _valid_state(state: Any) -> bool:
             return False
         if record.get("phase") not in ("prepared", "dispatched"):
             return False
+        if "group" in record:
+            group = record.get("group")
+            if not isinstance(group, str) or not group.strip():
+                return False
     if any("resolution" not in record for record in archives):
         return False
     return True
@@ -141,29 +203,47 @@ class PendingChargeLedger:
     def pending_records(self) -> tuple[dict, ...]:
         return self.snapshot().pending
 
+    def blocking_for(self, group: str) -> tuple[dict, ...]:
+        """Pending records blocking ``group`` (see PendingSnapshot.blocking_for)."""
+        return self.snapshot().blocking_for(group)
+
+    def blocked_for(self, group: str) -> bool:
+        """Whether ``group`` is blocked now (corrupt ledger blocks all groups)."""
+        return self.snapshot().blocked_for(group)
+
     # -- writes --------------------------------------------------------------
     def begin(self, kind: str, *, task: str = "", detail: dict | None = None,
-              expected: dict | None = None, now: float | None = None) -> dict:
+              expected: dict | None = None, now: float | None = None,
+              group: str | None = None) -> dict:
         """Persist a record for a charge that is about to be attempted.
 
-        Refuses while any record is pending or the ledger is unreadable: a
-        new charge must never start until the previous uncertainty is cleared.
-        Raises :class:`PendingChargeError` when the record is not safely on
-        disk; callers must then not send the click.
+        Refuses while a record of the same risk ``group`` (default: ``kind``)
+        is pending or the ledger is unreadable: a new charge must never start
+        until the previous uncertainty in its group is cleared.  Unrelated
+        groups stay usable.  Raises :class:`PendingChargeError` when the
+        record is not safely on disk; callers must then not send the click.
         """
         if not isinstance(kind, str) or not kind.strip():
             raise ValueError("kind must be a non-empty string")
+        risk_group = kind if group is None else group
+        if not isinstance(risk_group, str) or not risk_group.strip():
+            raise ValueError("group must be a non-empty string")
+        risk_group = risk_group.strip()
         with self._lock:
             state, problem = self._load()
             if problem is not None:
                 raise PendingChargeError(problem.error or "pending ledger is unreadable")
-            if state["pending"]:
+            blockers = [record for record in state["pending"]
+                        if record_blocks(record, risk_group)]
+            if blockers:
                 raise PendingChargeError(
-                    "an earlier charge is still awaiting manual review")
+                    "an earlier charge is still awaiting manual review: "
+                    + ", ".join(str(record["id"]) for record in blockers))
             created_at, created_ts = _iso(now)
             record = {
                 "id": f"charge-{state['next_id']:04d}",
                 "kind": kind.strip(),
+                "group": risk_group,
                 "task": str(task or ""),
                 "created_at": created_at,
                 "created_ts": created_ts,
@@ -178,7 +258,11 @@ class PendingChargeLedger:
             return deepcopy(record)
 
     def mark_dispatched(self, record_id: str, *, now: float | None = None) -> bool:
-        """Note that the click was handed to the input backend (best effort)."""
+        """Persist that the click is about to be handed to the input backend.
+
+        Callers must only send the click after this returns True; the
+        ``dispatched`` phase is already on disk when True is returned.
+        """
         with self._lock:
             state, problem = self._load(require_clean=True)
             record = self._find(state["pending"], record_id)
@@ -193,6 +277,26 @@ class PendingChargeLedger:
     def settle(self, record_id: str, *, now: float | None = None) -> bool:
         """Archive a record whose receipt was verified; returns False if gone."""
         return self._archive(record_id, resolution="confirmed", note="", now=now)
+
+    def withdraw(self, record_id: str, *, now: float | None = None) -> bool:
+        """Archive a record that was prepared but provably never sent.
+
+        Only a record that is still ``prepared`` (nothing marked as dispatched)
+        may be withdrawn; the attempt does not count as sent.  Returns False
+        when the record is not pending.  Raises :class:`PendingChargeError`
+        when the record was already dispatched - that uncertainty needs a
+        receipt or manual review, never a silent rollback.
+        """
+        with self._lock:
+            state, _problem = self._load(require_clean=True)
+            record = self._find(state["pending"], record_id)
+            if record is None:
+                return False
+            if record.get("phase") != "prepared" or record.get("dispatched_at"):
+                raise PendingChargeError(
+                    f"charge {record_id} was already dispatched; manual review is required")
+            return self._archive(record_id, resolution="withdrawn_before_send",
+                                 note="", now=now)
 
     def archive_manually(self, record_id: str, *, note: str = "",
                          now: float | None = None) -> bool:

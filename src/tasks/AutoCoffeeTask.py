@@ -71,7 +71,7 @@ class AutoCoffeeTask(ForegroundGuard, MyBaseTask):
         session = CoffeeSession(self)
         budget = None
         try:
-            budget = ClaimBudget(self.name, limit, CoffeeExit)
+            budget = ClaimBudget(self.name, limit, CoffeeExit, group="coffee")
             budget.preflight()
             ensure_ready("coffee", session)
             engine = CoffeeEngine(session)

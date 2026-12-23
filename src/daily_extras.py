@@ -4,7 +4,10 @@ Sign-in uses visible Chinese labels and its existing OCR flow.  The mailbox
 uses calibrated visual evidence for its icon-only envelope shortcut and for
 the enabled/disabled claim-all control, because OCR cannot distinguish the
 greyed button from a bright one.  Both modules require repeated fresh readings
-and verify the result before closing it; nothing is persisted between runs.
+and verify the result before closing it.  Claim clicks are written to the
+durable pending-charge ledger before they are sent (see ``src.daily_rewards``):
+``daily_signin`` and ``daily_mail`` are separate blocking groups, so only the
+module whose own record is unresolved is skipped.
 """
 
 from src import keybindings
@@ -18,15 +21,21 @@ class DailyExtrasRunner(DailyRewardsRunner):
 
     SECTIONS = ("signin", "mail")
     SECTION_LABELS = {"signin": "开幕签到", "mail": "邮件"}
+    CLAIM_KINDS = {"signin": "daily_signin", "mail": "daily_mail"}
+    CLAIM_EVIDENCE = {
+        "signin": "开幕签到领取：已获得浮层，或待领取卡片变为已领取/等待",
+        "mail": "邮件一键领取：已获得浮层，或领取按钮连续两帧保持不可领取",
+    }
 
     def __init__(self, session, reader=None, stability_timeout=15.0, poll=.35,
                  sections=None, report_unselected=True, clock=None,
-                 navigation_timeout=60.0, unknown_grace=8.0):
+                 navigation_timeout=60.0, unknown_grace=8.0, ledger=None):
         if reader is None:
             reader = DailyExtrasReader(task=getattr(session, "task", None))
         super().__init__(
             session, reader=reader, stability_timeout=stability_timeout, poll=poll,
             sections=sections, report_unselected=report_unselected, clock=clock,
+            ledger=ledger,
         )
         self.navigation_timeout = float(navigation_timeout)
         self.unknown_grace = float(unknown_grace)
@@ -150,6 +159,7 @@ class DailyExtrasRunner(DailyRewardsRunner):
 
     # ---- 开幕签到 ---------------------------------------------------
     def _signin(self):
+        self._check_pending("signin")
         self._note("Daily extras · 开幕签到 (daily sign-in)")
         self._open_extra("signin")
         before = self._confirmed_extra(
@@ -194,6 +204,7 @@ class DailyExtrasRunner(DailyRewardsRunner):
 
     # ---- 邮件 -------------------------------------------------------
     def _mail(self):
+        self._check_pending("mail")
         self._note("Daily extras · 邮件 (mailbox claim-all only)")
         self._open_extra("mail")
         before = self._confirmed_extra(
