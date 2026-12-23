@@ -103,26 +103,63 @@ def _pynput_interaction(hwnd):
     return PynputInteraction(_ScreenPointCapture(hwnd), _LauncherWindow(hwnd))
 
 
+def _window_pid(hwnd):
+    import win32process
+
+    return int(win32process.GetWindowThreadProcessId(int(hwnd))[1])
+
+
+def click_validated_point(
+    hwnd,
+    x,
+    y,
+    *,
+    hold_seconds: float,
+    expected_pid: int | None,
+    interaction_factory,
+    error_type,
+    label: str,
+) -> None:
+    """Shared foreground-only click gate for the launcher and a game window."""
+    root = window_root(hwnd)
+    if not root or not is_window_shown(root):
+        raise error_type(f'{label}窗口不可见或已最小化，已取消点击。请将窗口显示出来后重试。')
+    if expected_pid is not None:
+        try:
+            actual_pid = _window_pid(root)
+        except Exception as e:
+            raise error_type(f'无法确认{label}窗口所属进程，已取消点击。') from e
+        if actual_pid != int(expected_pid):
+            raise error_type(f'{label}窗口不属于预期的游戏进程，已取消点击。')
+    if _foreground_root() != root:
+        raise error_type(f'{label}不在前台，已取消点击以避免误点其他窗口。请切回{label}后重试。')
+    try:
+        point = (int(x), int(y))
+    except (TypeError, ValueError) as e:
+        raise error_type(f'{label}按钮坐标无效，已取消点击。') from e
+    if not point_hits_window(root, point[0], point[1]):
+        raise error_type(f'{label}按钮被其他窗口遮挡，已取消点击。请移开遮挡窗口后重试。')
+    interaction = interaction_factory(root)
+    if not interaction.clickable():
+        raise error_type(f'{label}刚刚失去前台焦点，已取消点击。请重试。')
+    # PynputInteraction.click re-checks clickable(), moves to the screen point,
+    # holds the left button for down_time seconds and releases it.
+    interaction.click(point[0], point[1], down_time=float(hold_seconds))
+
+
 def click_launcher_point(hwnd, x, y, *, hold_seconds: float = BUTTON_HOLD_SECONDS) -> None:
     """Click screen point ``(x, y)`` inside the launcher window ``hwnd``.
 
     Raises :class:`LauncherClickError` without sending any input when the
     launcher is hidden, minimised, unfocused or covered at the target point.
     """
-    root = window_root(hwnd)
-    if not root or not is_window_shown(root):
-        raise LauncherClickError('官方启动器窗口不可见或已最小化，已取消点击。请将启动器显示出来后重试。')
-    if _foreground_root() != root:
-        raise LauncherClickError('官方启动器不在前台，已取消点击以避免误点其他窗口。请切回官方启动器后重试。')
-    try:
-        point = (int(x), int(y))
-    except (TypeError, ValueError) as e:
-        raise LauncherClickError('官方启动器按钮坐标无效，已取消点击。') from e
-    if not point_hits_window(root, point[0], point[1]):
-        raise LauncherClickError('官方启动器按钮被其他窗口遮挡，已取消点击。请移开遮挡窗口后重试。')
-    interaction = _pynput_interaction(root)
-    if not interaction.clickable():
-        raise LauncherClickError('官方启动器刚刚失去前台焦点，已取消点击。请重试。')
-    # PynputInteraction.click re-checks clickable(), moves to the screen point,
-    # holds the left button for down_time seconds and releases it.
-    interaction.click(point[0], point[1], down_time=float(hold_seconds))
+    click_validated_point(
+        hwnd,
+        x,
+        y,
+        hold_seconds=hold_seconds,
+        expected_pid=None,
+        interaction_factory=_pynput_interaction,
+        error_type=LauncherClickError,
+        label='官方启动器',
+    )
