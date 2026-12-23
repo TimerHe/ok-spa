@@ -347,3 +347,23 @@ class TestGiftReader(TestCase):
         self.assertEqual(reader.read(frame), Page("profile", "考狄莱", 1))
         labels.append(("法索", 120, 55))
         self.assertIsNone(reader.read(frame))
+
+    def test_magnified_region_is_resampled_with_cubic(self):
+        """The large 默契等级 digit is a thin stroke: enlargement must not use AREA."""
+        seen = {}
+
+        class Task:
+            @staticmethod
+            def ocr(frame=None, threshold=0, **_):
+                seen["frame"] = frame
+                return []
+
+        reader = GiftReader(task=Task(), templates=Mock())
+        frame = np.zeros((40, 60, 3), np.uint8)
+        frame[10:20, 12:15] = 255
+        reader.words(frame, 0, 0, 60, 40, scale=3, threshold=.9)
+        roi = frame[0:40, 0:60]
+        expected = cv2.resize(roi, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+        area = cv2.resize(roi, None, fx=3, fy=3, interpolation=cv2.INTER_AREA)
+        np.testing.assert_array_equal(seen["frame"], expected)
+        self.assertFalse(np.array_equal(area, expected))
