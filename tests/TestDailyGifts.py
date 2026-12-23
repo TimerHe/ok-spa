@@ -90,7 +90,7 @@ class TestDailyGifts(TestCase):
         order = list(reversed(DEFAULT_PLAN_ORDER[:7]))
         saved = {VERSION_KEY: 2, ORDER_KEY: order}
         migrate_plan(saved)
-        self.assertEqual(saved[ORDER_KEY], [*order, "gifts", "forecast"])
+        self.assertEqual(saved[ORDER_KEY], [*order, "gifts", "forecast", "coffee_idle"])
         self.assertNotIn(GOLD, plan.default_row(NAME)["allow"])
         self.assertEqual(plan.maximum(config()[plan.PLAN_KEY]), 0)
         self.assertTrue(plan.invalid(config(4)[plan.PLAN_KEY]))

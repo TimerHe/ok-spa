@@ -2213,3 +2213,39 @@ msgid ""
 msgstr ""
 "实验性功能，默认关闭。仅在历练页使用默认前台键鼠、通过安全检查并开始一次受控点击时，短暂屏蔽实体鼠标的移动、按键和滚轮，避免它们在同一窗口内打断键盘前台输入或命中异常点击；不会拦截后台模式、脚本自己的输入或键盘。若钩子不可用则沿用原有安全检查，若点击前取消则不再发送点击。仅在本次点击发送期间生效，最多约"
 " 200 毫秒；不会提高点击成功判定，仍需真机验证。"
+
+msgid "Clean Up Coffee with Idle Itinerary"
+msgstr "用空闲行程清理咖啡营业"
+
+msgid "Coffee Idle Keep"
+msgstr "咖啡空闲保留值"
+
+msgid "Coffee Idle Max Rounds"
+msgstr "咖啡空闲清理最大轮数"
+
+msgid "Coffee Idle Max Claims"
+msgstr "咖啡空闲清理最大领奖次数"
+
+msgid ""
+"Idle itinerary to keep untouched (0-999). Peak Service cleanup starts only "
+"above this value."
+msgstr "保留不动的空闲行程（0–999）。只有高于此值才开始峰值营业清理。"
+
+msgid ""
+"Maximum Peak Service rounds for one Daily run (1-99). Every round still "
+"requires one confirmed coffee claim and a fresh balance read."
+msgstr "单次日程运行的最大峰值营业轮数（1–99）。每一轮仍需确认一次咖啡领奖并重新读取空闲余额。"
+
+msgid ""
+"Maximum confirmed coffee claims this idle-cleanup step may make in one "
+"Daily run (1-99). It is separate from the number of attempted rounds."
+msgstr "单次日程运行中本空闲清理步骤最多确认的咖啡领奖次数（1–99）。该上限与尝试轮数分开计算。"
+
+msgid "Coffee Idle Keep must be an integer from 0 to 999."
+msgstr "咖啡空闲保留值必须是 0 至 999 的整数。"
+
+msgid "Coffee Idle Max Rounds must be an integer from 1 to 99."
+msgstr "咖啡空闲清理最大轮数必须是 1 至 99 的整数。"
+
+msgid "Coffee Idle Max Claims must be an integer from 1 to 99."
+msgstr "咖啡空闲清理最大领奖次数必须是 1 至 99 的整数。"

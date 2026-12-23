@@ -2499,3 +2499,45 @@ msgstr ""
 "click is sent. Active only while this click is being sent, for at most about"
 " 200 milliseconds. Does not improve click-success detection and still "
 "requires real-machine verification."
+
+msgid "Clean Up Coffee with Idle Itinerary"
+msgstr "Clean Up Coffee with Idle Itinerary"
+
+msgid "Coffee Idle Keep"
+msgstr "Coffee Idle Keep"
+
+msgid "Coffee Idle Max Rounds"
+msgstr "Coffee Idle Max Rounds"
+
+msgid "Coffee Idle Max Claims"
+msgstr "Coffee Idle Max Claims"
+
+msgid ""
+"Idle itinerary to keep untouched (0-999). Peak Service cleanup starts only "
+"above this value."
+msgstr ""
+"Idle itinerary to keep untouched (0-999). Peak Service cleanup starts only "
+"above this value."
+
+msgid ""
+"Maximum Peak Service rounds for one Daily run (1-99). Every round still "
+"requires one confirmed coffee claim and a fresh balance read."
+msgstr ""
+"Maximum Peak Service rounds for one Daily run (1-99). Every round still "
+"requires one confirmed coffee claim and a fresh balance read."
+
+msgid ""
+"Maximum confirmed coffee claims for this Daily run (1-99), including other "
+"coffee work in the same group. It is separate from the number of rounds."
+msgstr ""
+"Maximum confirmed coffee claims for this Daily run (1-99), including other "
+"coffee work in the same group. It is separate from the number of rounds."
+
+msgid "Coffee Idle Keep must be an integer from 0 to 999."
+msgstr "Coffee Idle Keep must be an integer from 0 to 999."
+
+msgid "Coffee Idle Max Rounds must be an integer from 1 to 99."
+msgstr "Coffee Idle Max Rounds must be an integer from 1 to 99."
+
+msgid "Coffee Idle Max Claims must be an integer from 1 to 99."
+msgstr "Coffee Idle Max Claims must be an integer from 1 to 99."

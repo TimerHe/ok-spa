@@ -2,6 +2,8 @@
 
 Set `Reward Claim Limit` to 0–99 per run. Zero (default) stops at settlement for manual handling. Daily, Fast and Peak stop after the last allowed claim is verified. This limit does not cap entry costs or unit prices. A [pending charge](daily.md#pending-charges) (category `coffee`) is saved before each click. An unconfirmed receipt stops the task and, across restarts, keeps blocking later Coffee claims until reviewed in task settings; other categories (training, Redvine, Daily claims) are not blocked. Tested offline only.
 
+[Coffee idle cleanup](daily.md#coffee-idle) is a separate, off-by-default Daily step. It switches to Peak mode and shares this task's single-process claim mutual exclusion and `coffee` ledger, without changing the saved mode or settings of this task. It is not yet calibrated or verified against live coffee screens; do not enable it while running the manual Coffee task. This task's `Reward Claim Limit` is independent of the Daily step's round and claim caps.
+
 Coffee Workshop automates service at the café: it reads customer orders, prepares and delivers drinks, plays heat and milk-foam minigames when needed, and completes settlement and reward collection.
 
 Start the task from the open world or main menu and it navigates to the Coffee Workshop entrance and enters the service screen; if you are already inside, it starts directly. Once started, it consumes actual service opportunities and claims rewards within the configured limit, but **never buys stamina or refills it**.

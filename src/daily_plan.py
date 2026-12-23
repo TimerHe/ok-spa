@@ -25,6 +25,7 @@ DAILY_GROUPS = (
     DailyGroup("extras", "daily_extras", "Daily extras"),
     DailyGroup("gifts", "partner_gifts", "Partner gifts"),
     DailyGroup("training", "auto_training", "Auto Training"),
+    DailyGroup("coffee_idle", "coffee_idle", "Peak Service with idle itinerary"),
 )
 GROUP_BY_ID = {group.id: group for group in DAILY_GROUPS}
 
@@ -107,11 +108,19 @@ DAILY_STEPS = (
         "Partner gifts",
         "Check rapport and daily limits in order, preferring blue gifts. Experimental. Skipped in read-only mode or without recipients.",
     ),
+    DailyStep(
+        "coffee_idle", "Clean Up Coffee with Idle Itinerary", "coffee_idle", False,
+        "用空闲行程清理咖啡营业",
+        "实验性、仅前台：从已校准的咖啡工坊入口尝试读取空闲行程，高于保留值才启动峰值营业；每轮只授权一次领奖，以回执和再次读数决定是否继续。只读时跳过。",
+        "Clean up Coffee with idle itinerary",
+        "Experimental foreground-only Peak Service funded by idle itinerary. Tries to read the balance from the calibrated Coffee Workshop entry, claims at most once per round under the shared coffee ledger, and continues only after a confirmed receipt and a lower balance. Skipped in read-only mode.",
+    ),
 )
 STEP_BY_ID = {step.id: step for step in DAILY_STEPS}
 # Keep the opt-in training step ahead of the daily claims, as it was when it
 # ran as an embedded option.  It can still be moved anywhere on the page.
-DEFAULT_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail", "forecast", "gifts")
+DEFAULT_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail", "forecast", "gifts", "coffee_idle")
+_V4_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail", "forecast", "gifts")
 _V3_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail", "gifts")
 _V2_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail")
 STEP_CONFIG_KEYS = tuple(step.config_key for step in DAILY_STEPS)
@@ -125,7 +134,7 @@ def step_text(step_id: str) -> tuple[str, str, str, str]:
 
 ORDER_KEY = "Daily Plan Order"
 VERSION_KEY = "Daily Plan Version"
-PLAN_VERSION = 4
+PLAN_VERSION = 5
 _LEGACY_PLAN_ORDER = ("estate", "roam", "pass", "plan", "signin", "mail")
 # Compatibility key from the original single-master implementation. It is read
 # once during migration and is deliberately ignored after that: the
@@ -169,13 +178,15 @@ def validate_order(value) -> str | None:
 def upgrade_order(value):
     """Accept only complete legacy permutations; keep all user ordering."""
     if isinstance(value, (list, tuple)) and all(isinstance(x, str) for x in value):
+        if len(value) == len(_V4_PLAN_ORDER) and set(value) == set(_V4_PLAN_ORDER):
+            return [*value, "coffee_idle"]
         if len(value) == len(_V3_PLAN_ORDER) and set(value) == set(_V3_PLAN_ORDER):
-            return [*value, "forecast"]
+            return [*value, "forecast", "coffee_idle"]
         if len(value) == len(_V2_PLAN_ORDER) and set(value) == set(_V2_PLAN_ORDER):
-            return [*value, "gifts", "forecast"]
+            return [*value, "gifts", "forecast", "coffee_idle"]
         legacy = _LEGACY_PLAN_ORDER
         if len(value) == len(legacy) and set(value) == set(legacy):
-            return ["training", *value, "gifts", "forecast"]
+            return ["training", *value, "gifts", "forecast", "coffee_idle"]
     return value
 
 
