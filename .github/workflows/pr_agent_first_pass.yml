@@ -71,7 +71,7 @@ jobs:
           PR_REVIEWER__ENABLE_INTRO_TEXT: "false"
           PR_REVIEWER__EXTRA_INSTRUCTIONS: |
             这是一次「初审」：只做低成本的第一轮把关。不要给出正式的批准/拒绝结论，也不要投 approve / request-changes。
-            请用简体中文写评语。
+            语言要求（必须遵守）：整条评论只用简体中文。模型生成的所有自然语言文本——包括每条发现的小标题、正文、修复建议说明与总结——都必须是简体中文，不得使用英文标题或英文短句；只有代码、标识符、文件路径、命令、产品名等专有名词可保留原文。
 
             项目约定（详见仓库根目录 AGENTS.md 与 CONTRIBUTING.md）：
             1. ok-script 框架优先：能用 ok-script 公共能力（BaseTask/TriggerTask/TaskExecutor/截图/OCR/模板/键鼠/停止/通知/日志/i18n/界面扩展点）或仓库既有封装（ForegroundSession、src/compat/ok_script）解决的，不得在项目内另写一套调度、轮询、状态机、输入、识别或配置机制，也不得 monkeypatch 绕过框架检查。只有核实公共能力确实不足才允许项目级适配，并要在 PR 中写明依据、影响范围、契约守卫与回归测试。
