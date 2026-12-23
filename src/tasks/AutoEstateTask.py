@@ -4,8 +4,8 @@ import time
 from ok import Logger
 from ok.task.exceptions import TaskDisabledException
 
-from src import keybindings
-from src.estate import (ESTATE, INCOME, UNKNOWN, EstateAction, EstateRun, delta)
+from src import dungeon_pause, keybindings
+from src.estate import (ESTATE, HOME, INCOME, MENU, UNKNOWN, EstateAction, EstateRun, delta)
 from src.estate_reader import REF_HEIGHT, REF_WIDTH, EstateReader
 from src.frame_geometry import map_reference_point
 from src.input_timing import KEY_HOLD_SECONDS
@@ -20,6 +20,15 @@ logger = Logger.get_logger(__name__)
 
 # The rest of the app is 16:10 capable; this calibrated panel reader is 16:9 only.
 FATAL_READER_REASONS = {"aspect", "capture"}
+
+
+class _PauseGuardError(RuntimeError):
+    """The input guard refused a click while leaving the pause overlay."""
+
+    def __init__(self, code, detail):
+        super().__init__(detail)
+        self.code = code
+        self.detail = detail
 
 
 class AutoEstateTask(ForegroundGuard, MyBaseTask):
@@ -207,6 +216,62 @@ class AutoEstateTask(ForegroundGuard, MyBaseTask):
                 return None
             self.sleep(0.15)
 
+    def _pause_guard(self):
+        if self._is_stopped():
+            raise TaskDisabledException()
+
+    def _pause_click(self, run):
+        """Click one pause-menu button through the same guards as every other click."""
+        def click(x, y):
+            if not self._wait_foreground(run.step_timeout):
+                if self._is_stopped():
+                    raise TaskDisabledException()
+                raise _PauseGuardError(
+                    "not_foreground",
+                    "The game window was not in the foreground; no input was sent.")
+            decision = self._input_guard_check()
+            if not decision.ok:
+                code = {"stopped": "stopped", "not_foreground": "not_foreground"}.get(
+                    decision.code, "input_guard")
+                if code == "stopped":
+                    raise TaskDisabledException()
+                raise _PauseGuardError(code, decision.detail)
+            try:
+                self._send(EstateAction("click", dungeon_pause.PAUSE_EXIT, (int(x), int(y)), UNKNOWN))
+            except Exception as error:
+                if is_task_cancel(error):
+                    raise
+                raise _PauseGuardError(
+                    "send_error",
+                    f"The input call raised {type(error).__name__}; stopped without retrying.") from error
+        return click
+
+    def _pause_capture(self):
+        self._observe()
+        return self._reader.last_image
+
+    def _leave_pause(self, run):
+        """Leave the story-instance pause overlay, then let the estate run continue."""
+        self.log_info("检测到剧情副本暂停界面，正在退出副本。")
+        try:
+            dungeon_pause.escape(
+                self, self._reader.last_image,
+                capture=self._pause_capture,
+                click=self._pause_click(run),
+                wait=self.sleep,
+                clock=self._now,
+                world=lambda image: self._reader.read_image(image).view.page in (HOME, MENU),
+                guard=self._pause_guard,
+                timeout=float(self.config.get("Loading Timeout (s)", 60.0)),
+            )
+        except _PauseGuardError as error:
+            run.abort(error.code, error.detail)
+            return False
+        except dungeon_pause.PauseEscapeError as error:
+            run.abort("pause", str(error))
+            return False
+        return True
+
     def _report(self, run):
         report = run.report()
         self.info_set("Task Result", report)
@@ -247,6 +312,17 @@ class AutoEstateTask(ForegroundGuard, MyBaseTask):
                                f"({reading.reason}).")
                     run.abort("reader_error", message)
                     break
+                if reading.reason == "pause":
+                    if run.pending is not None or run.returning or run.confirmed:
+                        run.abort("pause", "The story-instance pause overlay appeared after the income "
+                                           "claim; the receipt was not confirmed. Stopped; no retry was made.")
+                        break
+                    if not self._leave_pause(run):
+                        break
+                    run.notes.append("Left the story-instance pause overlay (退出副本) and returned "
+                                     "to the world before starting the estate flow.")
+                    run.resume_after_pause(self._now())
+                    continue
                 action = run.tick(reading, self._now())
                 if action is not None:
                     if not self._execute(action, run):

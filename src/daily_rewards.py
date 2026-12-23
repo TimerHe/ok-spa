@@ -29,7 +29,7 @@ unrelated task groups keep running.
 from dataclasses import dataclass, field
 import time
 
-from src import keybindings
+from src import dungeon_pause, keybindings
 from src.click_timing import (
     CLICK_AFTER_SLEEP as REWARD_CLICK_AFTER_SLEEP,
     CLICK_HOLD_SECONDS as REWARD_CLICK_HOLD_SECONDS,
@@ -422,6 +422,24 @@ class DailyRewardsRunner:
         except Exception:
             return False
 
+    def _leave_instance(self, image):
+        """Leave the story-instance pause overlay (or HUD); False when neither is shown."""
+        task = getattr(self.session, "task", None)
+        try:
+            return dungeon_pause.leave(
+                task, image,
+                capture=self._capture,
+                click=self._click,
+                press=lambda: self._press(keybindings.key_for("back")),
+                wait=self._wait,
+                clock=self._clock,
+                world=self._is_world,
+                guard=self._check,
+                timeout=30.0,
+            )
+        except dungeon_pause.PauseEscapeError as error:
+            raise RewardsError(str(error), code="pause") from error
+
     # ---- shared transitions ----------------------------------------
     def _home(self):
         """Close overlays/pages and confirm the world HUD, never repeating an unconfirmed click."""
@@ -430,6 +448,13 @@ class DailyRewardsRunner:
         settled = 0
         for _ in range(14):
             image = self._capture()
+            if self._leave_instance(image):
+                # Back in the world after leaving the story instance: restart
+                # this transition from the world HUD.
+                unknown_escapes = 0
+                clicked_home = False
+                settled = 0
+                continue
             g = gray(image)
             if self._is_world(image):
                 return True
@@ -579,6 +604,8 @@ class DailyRewardsRunner:
         """Open Esc menu if needed and click the confirmed 侦探行令 / 阶段计划 entry."""
         for _ in range(5):
             image = self._capture()
+            if self._leave_instance(image):
+                continue
             g = gray(image)
             point = self.reader.menu_point(g, key)
             if point:
@@ -603,6 +630,8 @@ class DailyRewardsRunner:
     def _open_roam(self):
         for _ in range(6):
             image = self._capture()
+            if self._leave_instance(image):
+                continue
             state = self.reader.scene(image)
             if state == "roam":
                 return

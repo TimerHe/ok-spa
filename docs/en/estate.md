@@ -34,7 +34,7 @@ If the screen is not the expected one, a required number cannot be read, the inc
 
 When the expected page cannot be recognized (for example a loading screen, a black cutscene, the reward animation or a page transition), the task does not treat it as stuck: it keeps taking frames, sends no clicks, and pauses the `Navigation Timeout (s)` and `Step Timeout (s)` clocks. Only when the expected page stays unreadable for longer than `Loading Timeout (s)` does the run end as timed out; as soon as the expected page is read again, the loading wait restarts. Note that `Step Timeout (s)` for the claim receipt, once the estate page itself is recognized, still applies: on timeout the run stops as unconfirmed, without clicking again, but the next run is not blocked.
 
-If no recognizable page can be read for a long time while the task is still waiting on the main screen (for example a leftover popup or cutscene), it presses `Esc` about every 3 seconds to recover, until the main screen is read or the loading limit is exceeded.
+If no recognizable page can be read for a long time while the task is still waiting on the main screen (for example a leftover popup or cutscene), it presses `Esc` about every 3 seconds to recover, until the main screen is read or the loading limit is exceeded. If what it reads instead is the story-instance pause overlay or the in-instance 「功能轮盘」 HUD, it first leaves the instance through the single button confirmed on screen and re-confirms the world HUD before continuing the original flow (see [the daily run flow](daily.md#what-happens)).
 
 ## When a claim is unconfirmed {#claim-unconfirmed}
 
