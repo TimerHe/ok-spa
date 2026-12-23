@@ -362,9 +362,9 @@ PR 完整解决某个 issue 时，请在 PR 描述里写 `Closes #N`；`Fixes #N
 
 ## 实验性物理鼠标屏蔽
 
-`src/compat/ok_script/mouse_suppression.py` 是默认关闭的项目级适配。核实基线为 `ok-script==3.0.31`：其 `PynputInteraction`/前景会话只负责通过公共 `executor.interaction` 发送输入和提交前检查，没有提供「在一次已签发票的点击发送期间暂时屏蔽真实物理鼠标事件」的公共接口或扩展点；`ReleaseCancellation` 也无法让框架的前景安全检测阻止人工鼠标事件抢占同一窗口。因此本适配只在 `foreground_click.py` 的历练受控点击路径接入：仍由公共 `task.click` 完成点击，开关通过 `BaseTask.get_global_config` 读取 `src/config_options.py` 的 `ConfigOption`，强制释放复用 `forced_release` 钩子；不 monkeypatch ok-script 的输入或调度，也不改动独立后台/ChildSession 分支。若上游提供等价的公共手势隔离 API，应删除该适配并迁移到框架入口。
+`src/compat/ok_script/mouse_suppression.py` 是默认开启、可在设置中关闭的项目级适配。核实基线为 `ok-script==3.0.31`：其 `PynputInteraction`/前景会话只负责通过公共 `executor.interaction` 发送输入和提交前检查，没有提供「在一次已签发票的点击发送期间暂时屏蔽真实物理鼠标事件」的公共接口或扩展点；`ReleaseCancellation` 也无法让框架的前景安全检测阻止人工鼠标事件抢占同一窗口。因此本适配只在 `foreground_click.py` 的历练受控点击路径接入：仍由公共 `task.click` 完成点击，开关通过 `BaseTask.get_global_config` 读取 `src/config_options.py` 的 `ConfigOption`，强制释放复用 `forced_release` 钩子；不 monkeypatch ok-script 的输入或调度，也不改动独立后台/ChildSession 分支。若上游提供等价的公共手势隔离 API，应删除该适配并迁移到框架入口。
 
-该模块的可验证约束：默认关闭且读取失败/非布尔 `True` 都关闭；环境变量 `OK_SPA_MOUSE_SUPPRESSION` 只可应急关闭；仅在拿到一次点击票据后尝试安装 `WH_MOUSE_LL`，活动预算上限 `MAX_GUARD_SECONDS=0.2`，唤醒/卸载确认各有界超时。驱动器只观察或吞放事件，不注入、不合成；带 `LLMHF_INJECTED`/`LLMHF_LOWER_IL_INJECTED` 的鼠标事件、键盘和非鼠标消息放行，活动期间新吞下的按钮成对跟踪，保护前已按下或无记录的抬起永不吞。热路径/等待出错 fail-open，但点击前若已取消必须抛 `MouseSuppressionCancelled` 且不再发送；钩子不可用/未就绪则记录保护不可用并按原安全检查走普通点击。点击交付后保护到期或被取消不重试，卸载确认前不执行点击后等待；卸载或停止失败标记 `failed`/`unhook_confirmed=False`，不能显示为已成功释放。活动中的取消事件同时用于 `forced_release` 等待，避免释放按住的键鼠与吞事件重叠；这些路径都有离线测试。
+该模块的可验证约束：默认开启，读取失败/非布尔 `True` 按关闭处理（安全方向）；环境变量 `OK_SPA_MOUSE_SUPPRESSION` 只可应急关闭；仅在拿到一次点击票据后尝试安装 `WH_MOUSE_LL`，活动预算上限 `MAX_GUARD_SECONDS=0.2`，唤醒/卸载确认各有界超时。驱动器只观察或吞放事件，不注入、不合成；带 `LLMHF_INJECTED`/`LLMHF_LOWER_IL_INJECTED` 的鼠标事件、键盘和非鼠标消息放行，活动期间新吞下的按钮成对跟踪，保护前已按下或无记录的抬起永不吞。热路径/等待出错 fail-open，但点击前若已取消必须抛 `MouseSuppressionCancelled` 且不再发送；钩子不可用/未就绪则记录保护不可用并按原安全检查走普通点击。点击交付后保护到期或被取消不重试，卸载确认前不执行点击后等待；卸载或停止失败标记 `failed`/`unhook_confirmed=False`，不能显示为已成功释放。活动中的取消事件同时用于 `forced_release` 等待，避免释放按住的键鼠与吞事件重叠；这些路径都有离线测试。
 
 **验证边界**：`tests/TestMouseSuppression.py` 用假钩子驱动和假任务/票据覆盖状态、事件、回退、取消防护与 `foreground_click` 接入；旧回归和全量仍须运行。它们不向真实 Windows 安装低级钩子，不注入真实实体键鼠，也不验证游戏接收点击，因而**不能证明** `WH_MOUSE_LL` 在真实杀毒/权限环境、实际鼠标硬件或游戏前台焦点下的行为；需在普通用户交互桌面手动开启该设置并以真实鼠标验证，当前不能声称已真机验证。
 

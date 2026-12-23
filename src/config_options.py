@@ -71,11 +71,11 @@ privacy_mask_option = ConfigOption(
 MOUSE_SUPPRESSION_KEY = 'Suppress Physical Mouse During Controlled Gesture (Experimental)'
 mouse_suppression_option = ConfigOption(
     'Mouse Input (Experimental)',
-    {MOUSE_SUPPRESSION_KEY: False},
+    {MOUSE_SUPPRESSION_KEY: True},
     config_type={MOUSE_SUPPRESSION_KEY: {}},
     config_description={
         MOUSE_SUPPRESSION_KEY: (
-            '实验性功能，默认关闭。仅在历练页使用默认前台键鼠、通过安全检查并开始一次受控点击时，'
+            '实验性功能，默认开启。仅在历练页使用默认前台键鼠、通过安全检查并开始一次受控点击时，'
             '短暂屏蔽实体鼠标的移动、按键和滚轮，避免它们在同一窗口内打断键盘前台输入或命中异常点击；'
             '不会拦截后台模式、脚本自己的输入或键盘。若钩子不可用则沿用原有安全检查，'
             '若点击前取消则不再发送点击。仅在本次点击发送期间生效，最多约 200 毫秒；'

@@ -856,20 +856,23 @@ class TestDailyIntegration(unittest.TestCase):
             self.addCleanup(item.stop)
         return task.run()
 
-    def test_new_switches_default_off_and_stay_out_of_the_plan(self):
+    def test_new_switches_defaults_and_stay_out_of_the_plan(self):
         from src.daily_tasks_page import _PLAN_KEYS
         from src.tasks.AutoDailyTask import AutoDailyTask
 
         task = AutoDailyTask(Mock(), None)
-        self.assertIs(task.default_config[CLOSE_AFTER_DAILY_KEY], False)
+        self.assertIs(task.default_config[CLOSE_AFTER_DAILY_KEY], True)
         self.assertIs(task.default_config[FORCE_CLOSE_AFTER_TIMEOUT_KEY], False)
         self.assertIn(CLOSE_AFTER_DAILY_KEY, task.config_description)
         self.assertIn(FORCE_CLOSE_AFTER_TIMEOUT_KEY, task.config_description)
+        self.assertIn("On by default.", task.config_description[CLOSE_AFTER_DAILY_KEY])
+        self.assertIn("Off by default.", task.config_description[FORCE_CLOSE_AFTER_TIMEOUT_KEY])
         self.assertNotIn(CLOSE_AFTER_DAILY_KEY, _PLAN_KEYS)
         self.assertNotIn(FORCE_CLOSE_AFTER_TIMEOUT_KEY, _PLAN_KEYS)
 
-    def test_default_run_never_reads_a_lease_and_keeps_old_report_shape(self):
+    def test_run_with_switch_off_never_reads_a_lease_and_keeps_old_report_shape(self):
         task = self.make_task()
+        task.config[CLOSE_AFTER_DAILY_KEY] = False
         with patch("src.game_close._default_lease_provider",
                    side_effect=AssertionError("lease must not be read when the switch is off")), \
                 patch("src.game_close._default_probe",

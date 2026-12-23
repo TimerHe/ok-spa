@@ -1,4 +1,4 @@
-"""Short, opt-in suppression of physical mouse events for one controlled gesture.
+"""Short, settings-controlled suppression of physical mouse events for one controlled gesture (enabled by default).
 
 The Windows hook is installed only while a lease is armed.  It never injects or
 synthesises input; the normal ok-script foreground backend still sends the click.
@@ -51,7 +51,7 @@ def _forced_off() -> bool:
 
 
 def mouse_suppression_enabled(task: Any) -> bool:
-    """Read the opt-in switch through the task's public global config API."""
+    """Read the global switch through the task's public global config API."""
     if _forced_off():
         return False
     try:

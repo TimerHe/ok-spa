@@ -175,10 +175,11 @@ class TestMouseSuppressionOption(unittest.TestCase):
         if self.old is not None:
             os.environ[FORCE_OFF_ENV] = self.old
 
-    def test_option_is_registered_off_by_default_and_uses_public_global_config(self):
-        self.assertEqual(mouse_suppression_option.default_config, {MOUSE_SUPPRESSION_KEY: False})
+    def test_option_is_registered_on_by_default_and_uses_public_global_config(self):
+        self.assertEqual(mouse_suppression_option.default_config, {MOUSE_SUPPRESSION_KEY: True})
         self.assertIn(mouse_suppression_option, config["global_configs"])
-        self.assertIn("默认关闭", mouse_suppression_option.config_description[MOUSE_SUPPRESSION_KEY])
+        self.assertIn("默认开启", mouse_suppression_option.config_description[MOUSE_SUPPRESSION_KEY])
+        self.assertNotIn("默认关闭", mouse_suppression_option.config_description[MOUSE_SUPPRESSION_KEY])
         task = _Task(suppression=True)
         self.assertTrue(mouse_suppression_enabled(task))
         self.assertEqual(task.read_options, [mouse_suppression_option])

@@ -1,4 +1,4 @@
-"""Optional post-daily shutdown of the game process started by this ok-spa run.
+"""Default-on post-daily shutdown of the game process started by this ok-spa run.
 
 The daily task itself never decides that a process may be closed.  Only the
 in-memory lease recorded by the launcher (``current_game_lease``) names one
@@ -285,7 +285,7 @@ def close_game_after_daily(
 ):
     """Try to close the leased game after a completed daily run.
 
-    Returns ``None`` when the first opt-in switch is off (nothing is read or
+    Returns ``None`` when the first switch is off (nothing is read or
     touched); otherwise a JSON-serialisable report block.  Never raises for a
     close failure: the caller keeps its daily status untouched.
     """
