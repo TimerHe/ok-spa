@@ -8,6 +8,7 @@ from src import keybindings
 from src.estate import (ESTATE, INCOME, UNKNOWN, EstateAction, EstateRun, delta)
 from src.estate_reader import REF_HEIGHT, REF_WIDTH, EstateReader
 from src.frame_geometry import map_reference_point
+from src.input_timing import KEY_HOLD_SECONDS
 from src.diagnostic_log import record_diagnostic
 from src.event_log import record_event
 from src.tasks.MyBaseTask import MyBaseTask
@@ -106,7 +107,7 @@ class AutoEstateTask(ForegroundGuard, MyBaseTask):
             key = action.target.lower()
             if key == "esc":
                 key = keybindings.key_for("back")
-            self.send_key(key, after_sleep=0.35)
+            self.send_key(key, down_time=KEY_HOLD_SECONDS, after_sleep=0.35)
         else:
             x, y = action.point
             geometry = getattr(self._reader, "last_geometry", None)

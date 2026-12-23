@@ -12,6 +12,7 @@ import re
 import time
 
 from src.frame_geometry import REF_HEIGHT, REF_WIDTH, geometry_of, map_reference_point
+from src.input_timing import KEY_HOLD_SECONDS
 from src.runtime_clock import active_monotonic, wait_while_paused
 from src.task_control import is_task_cancel, task_is_disabled
 
@@ -34,6 +35,9 @@ class ForegroundSession:
     NOT_FOREGROUND_MESSAGE = "游戏不在前台"
     CLICK_DOWN_TIME = 0.05
     CLICK_AFTER_SLEEP = 0.08
+    # Same reason as TaskRewardsSession.KEY_HOLD_SECONDS: ok's 20 ms default
+    # is shorter than a frame of the game's render loop.
+    KEY_DOWN_TIME = KEY_HOLD_SECONDS
     SCREENSHOT_PREFIX = "session"
 
     def __init__(self, task):
@@ -98,7 +102,7 @@ class ForegroundSession:
 
     def press(self, name):
         self._ensure_running()
-        self.task.send_key(name, down_time=0.05, after_sleep=0.08)
+        self.task.send_key(name, down_time=self.KEY_DOWN_TIME, after_sleep=0.08)
         self._ensure_running()
 
     def _active_sleep(self, seconds):

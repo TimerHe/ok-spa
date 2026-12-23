@@ -10,6 +10,7 @@ from ok.task.exceptions import FinishedException, TaskDisabledException
 
 from src.coffee.adapter import CoffeeSession, redact_uid, reference_frame
 from src.coffee.engine import CoffeeExit
+from src.foreground_session import ForegroundSession
 from src.tasks.AutoCoffeeTask import AutoCoffeeTask
 
 
@@ -120,7 +121,8 @@ class TestCoffeeSession(unittest.TestCase):
         session.key_up("space")
         task.send_key_up.assert_called_once_with("space")
         session.press("esc")
-        task.send_key.assert_called_once_with("esc", down_time=0.05, after_sleep=0.08)
+        task.send_key.assert_called_once_with(
+            "esc", down_time=ForegroundSession.KEY_DOWN_TIME, after_sleep=0.08)
 
         task.exit_is_set.return_value = True
         with self.assertRaises(CoffeeExit):

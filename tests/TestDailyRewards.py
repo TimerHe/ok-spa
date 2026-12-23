@@ -820,7 +820,11 @@ class TestTaskRewardsSession(unittest.TestCase):
             0.5, 0.5, down_time=TaskRewardsSession.CLICK_HOLD_SECONDS, after_sleep=0.35)
         self.assertGreaterEqual(TaskRewardsSession.CLICK_HOLD_SECONDS, 0.08)
         session.press("esc")
-        task.send_key.assert_called_once_with("esc", after_sleep=0.35)
+        task.send_key.assert_called_once_with(
+            "esc", down_time=TaskRewardsSession.KEY_HOLD_SECONDS, after_sleep=0.35)
+        # ok's 20 ms default is shorter than a frame of the game's render loop;
+        # a dropped F/Esc press costs a whole step (issue #44).
+        self.assertGreaterEqual(TaskRewardsSession.KEY_HOLD_SECONDS, 0.15)
         self.assertFalse(session.stopped())
         self.assertTrue(session.foreground())
 
