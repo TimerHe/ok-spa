@@ -64,6 +64,30 @@ class GachaPageStateTest(unittest.TestCase):
                 assert "尚无本机记录" not in page.status.text(), page.status.text()
                 assert path.read_text(encoding="utf-8") == original
                 assert page.export_button.isEnabled() is False
+                assert page.error_state.isVisible()
+                for widget in (
+                    page.stats_row, page.pool_header, page.pool_card,
+                    page.events_header, page.event_card,
+                ):
+                    assert not widget.isVisible()
+                for label in (
+                    page.total_label, page.five_label, page.average_label,
+                    page.average_up_label, page.limited_label,
+                ):
+                    assert label.text() == page_module.UNKNOWN, label.text()
+                assert "读取失败" in page.limited_caption.text()
+                assert page.remove_button.isEnabled()
+
+                # Removing the bad file must recover the normal empty state,
+                # not leave the error card or its redacted metrics behind.
+                path.unlink()
+                page.refresh()
+                pump()
+                assert not page.error_state.isVisible()
+                assert page.stats_row.isVisible()
+                assert page.total_label.text() == "0"
+                assert "读取失败" not in page.limited_caption.text()
+                assert page.export_button.isEnabled() is False
                 page.shutdown()
             """
         )

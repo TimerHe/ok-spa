@@ -5,6 +5,9 @@ from src.gacha_page import (
     _number,
     display_event_rows,
     display_pool_rows,
+    event_matches,
+    event_result_key,
+    filter_five_star_events,
     pity_text,
     responsive_columns,
 )
@@ -87,6 +90,72 @@ class GachaResponsiveGridTest(unittest.TestCase):
             responsive_columns(450, 400, (2, 1), spacing=12, preferred_width=160), 1,
         )
         self.assertEqual(responsive_columns(0, 400, (3, 2, 1), spacing=12), 1)
+
+
+class GachaEventFilterTest(unittest.TestCase):
+    def setUp(self):
+        self.events = [
+            {"pool_id": "2001", "pool_name": "限时剧目·星夜", "name": "星辉旅人",
+             "item_type": "角色", "time": "2026-10-03 21:00:00", "limited": True, "is_up": True},
+            {"pool_id": "2001", "pool_name": "限时剧目·星夜", "name": "雾都旅人",
+             "item_type": "角色", "time": "2026-10-02 20:00:00", "limited": True, "is_up": False},
+            {"pool_id": "1002", "pool_name": "常驻星轨", "name": "群星动机",
+             "item_type": "动机", "time": "2026-10-01 19:00:00", "limited": False, "is_up": False},
+            {"pool_id": "3001", "pool_name": "Motive Banner", "name": "Ｎｉｇｈｔ 星光",
+             "item_type": "Motive shard", "time": "2026-09-30 18:00:00",
+             "limited": True, "is_up": True},
+        ]
+
+    def test_blank_filters_preserve_source_order_and_identity(self):
+        result = filter_five_star_events(self.events)
+        self.assertEqual(result, self.events)
+        self.assertIsNot(result, self.events)
+        self.assertEqual(filter_five_star_events(None), [])
+        self.assertTrue(all(event_matches(event) for event in self.events))
+
+    def test_search_is_unicode_and_case_insensitive_with_all_terms_required(self):
+        # Full-width Latin, case folding, and whitespace normalisation make the
+        # search forgiving without changing what is stored or displayed.
+        self.assertEqual(
+            filter_five_star_events(self.events, query="  night   ＳＨＡＲＤ "),
+            [self.events[3]],
+        )
+        self.assertEqual(
+            filter_five_star_events(self.events, query="星夜 旅人"),
+            self.events[:2],
+        )
+        self.assertEqual(filter_five_star_events(self.events, query="星辉"), [self.events[0]])
+        self.assertEqual(
+            filter_five_star_events(self.events, query="2026-10 动机"),
+            [self.events[2]],
+        )
+        self.assertEqual(filter_five_star_events(self.events, query="星夜 动机"), [])
+
+    def test_pool_and_result_filters_keep_their_meaning(self):
+        self.assertEqual(
+            filter_five_star_events(self.events, pool_id="2001"), self.events[:2],
+        )
+        self.assertEqual(
+            filter_five_star_events(self.events, result="up"), [self.events[0], self.events[3]],
+        )
+        self.assertEqual(
+            filter_five_star_events(self.events, result="off"), [self.events[1]],
+        )
+        self.assertEqual(
+            filter_five_star_events(self.events, result="standard"), [self.events[2]],
+        )
+        self.assertEqual(
+            filter_five_star_events(self.events, pool_id="2001", result="up"),
+            [self.events[0]],
+        )
+        self.assertEqual([event_result_key(event) for event in self.events], [
+            "up", "off", "standard", "up",
+        ])
+
+    def test_unknown_pool_or_result_does_not_widen_the_match(self):
+        self.assertEqual(filter_five_star_events(self.events, pool_id="9999"), [])
+        self.assertEqual(filter_five_star_events(self.events, result="unknown"), [])
+        self.assertFalse(event_matches({"limited": False, "is_up": True}, result="up"))
 
 
 if __name__ == "__main__":

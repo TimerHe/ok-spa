@@ -61,6 +61,16 @@ class TestGachaStore(unittest.TestCase):
             self.store.merge("10001", [_record(1)])
         self.assertEqual(path.read_text(encoding="utf-8"), "{broken")
 
+    def test_load_distinguishes_io_failure_from_corruption_and_preserves_file(self):
+        self.store.save("10001", [_record(1)])
+        path = self.directory / "records_10001.json"
+        before = path.read_text(encoding="utf-8")
+        with patch.object(Path, "read_text", side_effect=PermissionError("文件被占用")):
+            with self.assertRaisesRegex(GachaStoreError, "读取本机抽卡记录失败") as caught:
+                self.store.merge("10001", [_record(2)])
+        self.assertNotIn("损坏", str(caught.exception))
+        self.assertEqual(path.read_text(encoding="utf-8"), before)
+
     def test_load_validates_document_version_shape_and_records(self):
         path = self.directory / "records_10001.json"
         good = _record(1)

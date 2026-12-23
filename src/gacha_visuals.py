@@ -162,7 +162,10 @@ def event_result(event: dict) -> tuple[str, str]:
     if event.get("limited"):
         if event.get("is_up"):
             return _tr("UP", "UP"), "accent"
-        return _tr("未UP", "Off-rate"), "warning"
+        # Light-theme warning text on its tinted fill is only about 4:1.
+        # Danger keeps this explicit negative outcome legible (>5:1) on both
+        # surface tones, while the row itself keeps its independent violet tone.
+        return _tr("未UP", "Off-rate"), "danger"
     return _tr("常驻", "Standard"), "neutral"
 
 

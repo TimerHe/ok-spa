@@ -2,15 +2,16 @@
 from __future__ import annotations
 
 import json
+import unicodedata
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QStandardPaths, QThread, Signal
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
-    QMessageBox, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
+    QLineEdit, QMessageBox, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from ok.ui.qt.kit import Button, Card, Label
+from ok.ui.qt.kit import Button, Card, ComboBox, Label
 from ok.ui.qt.widget.CustomTab import CustomTab
 
 from src import gacha_analysis
@@ -23,6 +24,7 @@ from src.silver_gacha_api import SilverGachaError, sync_all
 from src.ui_text import tr as _tr
 
 UNKNOWN = "—"
+EVENT_PAGE_SIZE = 40
 
 
 def _number(value) -> str:
@@ -101,6 +103,47 @@ def display_event_rows(summary: dict) -> list[list[str]]:
     return rows
 
 
+def _search_text(value) -> str:
+    return unicodedata.normalize("NFKC", str(value or "")).casefold()
+
+
+def event_result_key(event: dict) -> str:
+    """Return the filtering key for a five-star result."""
+
+    if not event.get("limited"):
+        return "standard"
+    return "up" if event.get("is_up") else "off"
+
+
+def event_matches(
+    event: dict, *, query: str = "", pool_id: str = "", result: str = "all",
+) -> bool:
+    """Match one five-star event without changing the original record order."""
+
+    if pool_id and str(event.get("pool_id", "")) != str(pool_id):
+        return False
+    if result != "all" and event_result_key(event) != result:
+        return False
+    tokens = _search_text(query).split()
+    if not tokens:
+        return True
+    haystack = _search_text(" ".join(str(event.get(field, "")) for field in (
+        "name", "pool_name", "item_type", "time",
+    )))
+    return all(token in haystack for token in tokens)
+
+
+def filter_five_star_events(
+    events: list[dict], *, query: str = "", pool_id: str = "", result: str = "all",
+) -> list[dict]:
+    """Filter events for display only; aggregate statistics are never derived here."""
+
+    return [
+        event for event in (events or [])
+        if event_matches(event, query=query, pool_id=pool_id, result=result)
+    ]
+
+
 class _SyncWorker(QThread):
     progress = Signal(str)
     completed = Signal(object)
@@ -144,6 +187,9 @@ class GachaPage(CustomTab):
         self._sync_cancelled = False
         self._summary: dict = gacha_analysis.summarise([])
         self._pool_cards: list[GachaPoolCard] = []
+        self._filtered_events: list[dict] = []
+        self._event_load_more: Button | None = None
+        self._last_rendered_uid: str | None = None
         self._build_ui()
         app = QApplication.instance()
         if app is not None:
@@ -227,6 +273,21 @@ class GachaPage(CustomTab):
         controls_layout.addWidget(self.status)
         root.addWidget(controls)
 
+        self.error_state = GachaEmptyState(
+            _tr("暂时无法读取这个账号的记录", "This account's records could not be read"),
+            _tr(
+                "本机文件保持原样。请查看上方状态提示，检查文件权限或稍后重试；"
+                "也可以先备份原文件，再删除该账号的本机记录并重新同步。",
+                "The local file is untouched. Check the status above for the cause, file "
+                "permissions, or try again later. You can also back up the original file, "
+                "delete this account's local records, and sync again.",
+            ),
+            self.content,
+        )
+        self.error_state.setObjectName("gachaReadError")
+        self.error_state.hide()
+        root.addWidget(self.error_state)
+
         stats_row = QWidget(self.content)
         self.stats_row = stats_row
         self.stats_grid = QGridLayout(stats_row)
@@ -276,11 +337,61 @@ class GachaPage(CustomTab):
 
         self.events_header = GachaSectionHeader(
             _tr("五星轨迹", "5★ trail"),
-            _tr("最近出金在上方 · 悬停查看完整间隔", "Newest first · hover for full intervals"),
+            _tr("最近出金在上方 · 筛选只影响此列表", "Newest first · filters affect this list only"),
             "spark", "gold", self.content,
         )
         self.events_title = self.events_header.title_label
         root.addWidget(self.events_header)
+
+        self.event_filters = Card(self.content)
+        self.event_filters.setObjectName("gachaEventFilters")
+        self.events_filter_grid = QGridLayout(self.event_filters)
+        self.events_filter_grid.setContentsMargins(12, 10, 12, 10)
+        self.events_filter_grid.setHorizontalSpacing(8)
+        self.events_filter_grid.setVerticalSpacing(8)
+        self.event_search = QLineEdit(self.event_filters)
+        self.event_search.setObjectName("gachaEventSearch")
+        self.event_search.setClearButtonEnabled(True)
+        self.event_search.setMinimumWidth(160)
+        search_placeholder = _tr(
+            "搜索五星名称、卡池或类型", "Search 5★ name, pool, or type",
+        )
+        self.event_search.setPlaceholderText(search_placeholder)
+        self.event_search.setAccessibleName(search_placeholder)
+        self.event_search.textChanged.connect(self._on_event_filter_changed)
+
+        self.event_pool_filter = ComboBox(parent=self.event_filters)
+        self.event_pool_filter.setObjectName("gachaEventPoolFilter")
+        self.event_pool_filter.setMinimumWidth(150)
+        self.event_pool_filter.setAccessibleName(_tr("按卡池筛选五星记录", "Filter 5★ records by pool"))
+        self.event_pool_filter.currentIndexChanged.connect(self._on_event_filter_changed)
+
+        self.event_result_filter = ComboBox(parent=self.event_filters)
+        self.event_result_filter.setObjectName("gachaEventResultFilter")
+        self.event_result_filter.setMinimumWidth(150)
+        self.event_result_filter.setAccessibleName(_tr("按结果筛选五星记录", "Filter 5★ records by result"))
+        for text, value in (
+            (_tr("全部结果", "All results"), "all"),
+            (_tr("限定 UP", "Limited UP"), "up"),
+            (_tr("限定未 UP", "Limited off-rate"), "off"),
+            (_tr("常驻五星", "Standard 5★"), "standard"),
+        ):
+            self.event_result_filter.addItem(text, value)
+        self.event_result_filter.currentIndexChanged.connect(self._on_event_filter_changed)
+
+        self.reset_event_filters_button = Button(
+            _tr("清除筛选", "Clear filters"), parent=self.event_filters,
+        )
+        self.reset_event_filters_button.setObjectName("gachaEventClearFilters")
+        self.reset_event_filters_button.clicked.connect(self.reset_event_filters)
+        self._event_filter_widgets = (
+            self.event_search, self.event_pool_filter, self.event_result_filter,
+            self.reset_event_filters_button,
+        )
+        for widget in self._event_filter_widgets:
+            widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        root.addWidget(self.event_filters)
+
         self.event_card = QWidget(self.content)
         self.event_card.setObjectName("gachaEventArea")
         self.event_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -388,6 +499,21 @@ class GachaPage(CustomTab):
         for column in range(len(self._action_buttons)):
             self.actions_grid.setColumnStretch(column, 1 if column < columns else 0)
 
+    def _arrange_event_filters(self) -> None:
+        if not self._event_filter_widgets:
+            return
+        available = max(0, self.viewport().width() - 56 - 24)
+        minimum_width = max(widget.minimumSizeHint().width() for widget in self._event_filter_widgets)
+        columns = responsive_columns(
+            available, minimum_width, (4, 2, 1), spacing=8, preferred_width=180,
+        )
+        while self.events_filter_grid.count():
+            self.events_filter_grid.takeAt(0)
+        for index, widget in enumerate(self._event_filter_widgets):
+            self.events_filter_grid.addWidget(widget, index // columns, index % columns)
+        for column in range(len(self._event_filter_widgets)):
+            self.events_filter_grid.setColumnStretch(column, 1 if column < columns else 0)
+
     def _render_pools(self, summary: dict) -> None:
         self._clear_layout(self.pool_grid)
         self._pool_cards = []
@@ -411,9 +537,149 @@ class GachaPage(CustomTab):
         self._arrange_pool_cards()
 
     def _render_events(self, summary: dict) -> None:
-        self._clear_layout(self.event_layout)
-        self.event_rows = []
+        self._refresh_event_pool_filter(summary)
+        self._refresh_event_view()
+
+    def _refresh_event_pool_filter(self, summary: dict) -> None:
         events = summary.get("five_star_events", [])
+        event_pool_ids = {str(event.get("pool_id", "")) for event in events}
+        ordered_ids: list[str] = []
+        names: dict[str, str] = {}
+        for stats in summary.get("pools", []):
+            pool_id = str(stats.get("pool_id", ""))
+            if pool_id in event_pool_ids and pool_id not in names:
+                ordered_ids.append(pool_id)
+                names[pool_id] = str(stats.get("pool_name") or pool_id)
+        for event in events:
+            pool_id = str(event.get("pool_id", ""))
+            if pool_id not in names:
+                ordered_ids.append(pool_id)
+                names[pool_id] = str(event.get("pool_name") or pool_id or UNKNOWN)
+        previous = str(self.event_pool_filter.currentData() or "")
+        self.event_pool_filter.blockSignals(True)
+        self.event_pool_filter.clear()
+        self.event_pool_filter.addItem(_tr("全部卡池", "All pools"), "")
+        for pool_id in ordered_ids:
+            self.event_pool_filter.addItem(names[pool_id], pool_id)
+        index = self.event_pool_filter.findData(previous)
+        self.event_pool_filter.setCurrentIndex(max(0, index))
+        self.event_pool_filter.blockSignals(False)
+        if previous and index < 0:
+            self.event_pool_filter.setCurrentIndex(0)
+
+    def _on_event_filter_changed(self, *_args) -> None:
+        self._refresh_event_view()
+
+    def _clear_event_filter_values(self) -> None:
+        for widget in self._event_filter_widgets:
+            widget.blockSignals(True)
+        try:
+            self.event_search.clear()
+            self.event_pool_filter.setCurrentIndex(max(0, self.event_pool_filter.findData("")))
+            self.event_result_filter.setCurrentIndex(
+                max(0, self.event_result_filter.findData("all"))
+            )
+        finally:
+            for widget in self._event_filter_widgets:
+                widget.blockSignals(False)
+
+    def reset_event_filters(self, *_args) -> None:
+        self._clear_event_filter_values()
+        self._refresh_event_view()
+
+    def _remove_event_load_more(self) -> None:
+        button = self._event_load_more
+        if button is None:
+            return
+        self.event_layout.removeWidget(button)
+        button.hide()
+        button.deleteLater()
+        self._event_load_more = None
+
+    def _add_event_rows(self, events: list[dict], hard_by_pool: dict) -> None:
+        for event in events:
+            row = GachaEventRow(
+                event, hard_by_pool.get(event.get("pool_id")), self.event_list,
+            )
+            self.event_rows.append(row)
+            self.event_layout.addWidget(row)
+
+    def _set_event_tail(self) -> None:
+        total = len(self._summary.get("five_star_events", []))
+        matched = len(self._filtered_events)
+        shown = len(self.event_rows)
+        filters_active = self._has_active_event_filters()
+        self.reset_event_filters_button.setEnabled(filters_active)
+        remaining = matched - shown
+        if remaining > 0:
+            count = min(EVENT_PAGE_SIZE, remaining)
+            button = self._event_load_more
+            if button is None:
+                button = Button("", parent=self.event_list)
+                button.setObjectName("gachaEventLoadMore")
+                button.clicked.connect(self._show_more_events)
+                self._event_load_more = button
+            button.setText(_tr("再显示 {n} 条", "Show {n} more").format(n=count))
+            button.setAccessibleName(_tr("再显示 {n} 条五星记录", "Show {n} more 5★ records").format(n=count))
+            # Keep the same button (and keyboard focus) while paging. Newly
+            # appended rows go after it, so move it back to the tail.
+            self.event_layout.removeWidget(button)
+            self.event_layout.addWidget(button, 0, Qt.AlignmentFlag.AlignHCenter)
+            button.show()
+        else:
+            self._remove_event_load_more()
+        if filters_active:
+            if remaining > 0:
+                count_text = _tr("显示 {shown} / {matched} 条匹配", "Showing {shown} of {matched} matches")
+            else:
+                count_text = _tr("匹配 {n} 条", "{n} matching records")
+            count_text = count_text.format(shown=shown, matched=matched, n=matched)
+        elif remaining > 0:
+            count_text = _tr("显示 {shown} / {total} 条", "Showing {shown} of {total}").format(
+                shown=shown, total=total,
+            )
+        else:
+            count_text = _tr("{n} 条记录", "{n} records").format(n=total)
+        self.events_header.set_count(count_text)
+        self.events_header.count_pill.setToolTip(_tr(
+            "共 {total} 条五星记录。下方筛选与分页只影响列表显示，不改变上方统计。",
+            "There are {total} five-star records. Filters and paging below only change this list, "
+            "not the statistics above.",
+        ).format(total=total))
+        estimated = 12 + shown * 84 + (46 if remaining > 0 else 0)
+        self.event_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.event_scroll.setFixedHeight(min(520, estimated))
+
+    def _show_more_events(self, *_args) -> None:
+        start = len(self.event_rows)
+        target = min(len(self._filtered_events), start + EVENT_PAGE_SIZE)
+        if target <= start:
+            return
+        hard_by_pool = {
+            stats.get("pool_id"): stats.get("hard_pity") for stats in self._summary.get("pools", [])
+        }
+        self._add_event_rows(self._filtered_events[start:target], hard_by_pool)
+        self._set_event_tail()
+
+    def _has_active_event_filters(self) -> bool:
+        query = _search_text(self.event_search.text()).strip()
+        return bool(
+            query or str(self.event_pool_filter.currentData() or "")
+            or str(self.event_result_filter.currentData() or "all") != "all"
+        )
+
+    def _refresh_event_view(self) -> None:
+        if not hasattr(self, "event_layout"):
+            return
+        self._clear_layout(self.event_layout)
+        self._event_load_more = None
+        # Replacing the match set should reveal its newest rows, even when the
+        # previous result set had the same length and was scrolled to the end.
+        self.event_scroll.verticalScrollBar().setValue(0)
+        self.event_rows = []
+        summary = self._summary
+        events = summary.get("five_star_events", [])
+        self.event_filters.setVisible(bool(events))
         if not events:
             has_records = bool(summary.get("total_pulls"))
             self.event_layout.addWidget(GachaEmptyState(
@@ -431,19 +697,41 @@ class GachaPage(CustomTab):
             self.event_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             self.event_scroll.setFixedHeight(166)
             self.events_header.set_count("")
+            self.events_header.count_pill.setToolTip("")
+            return
+        self._filtered_events = filter_five_star_events(
+            events,
+            query=self.event_search.text(),
+            pool_id=str(self.event_pool_filter.currentData() or ""),
+            result=str(self.event_result_filter.currentData() or "all"),
+        )
+        if not self._filtered_events:
+            self.event_layout.addWidget(GachaEmptyState(
+                _tr("没有符合条件的五星", "No 5★ matches these filters"),
+                _tr(
+                    "换个关键词，或清除筛选查看全部记录。上方统计仍基于全部记录。",
+                    "Try another search or clear the filters to see every record. "
+                    "The statistics above still cover all records.",
+                ),
+                self.event_list,
+            ))
+            self.reset_event_filters_button.setEnabled(True)
+            self.event_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.event_scroll.setFixedHeight(166)
+            self.events_header.set_count(_tr("匹配 0 条", "0 matching records"))
+            self.events_header.count_pill.setToolTip(_tr(
+                "共 {total} 条五星记录。下方筛选与分页只影响列表显示，不改变上方统计。",
+                "There are {total} five-star records. Filters and paging below only change this list, "
+                "not the statistics above.",
+            ).format(total=len(events)))
             return
         hard_by_pool = {
             stats.get("pool_id"): stats.get("hard_pity") for stats in summary.get("pools", [])
         }
-        for event in events:
-            row = GachaEventRow(
-                event, hard_by_pool.get(event.get("pool_id")), self.event_list,
-            )
-            self.event_rows.append(row)
-            self.event_layout.addWidget(row)
-        self.event_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.event_scroll.setFixedHeight(min(520, 12 + len(events) * 84))
-        self.events_header.set_count(_tr("{n} 条记录", "{n} records").format(n=len(events)))
+        self._add_event_rows(
+            self._filtered_events[:EVENT_PAGE_SIZE], hard_by_pool,
+        )
+        self._set_event_tail()
 
     def current_uid(self) -> str:
         return str(self.account_box.currentData() or "")
@@ -464,6 +752,9 @@ class GachaPage(CustomTab):
 
     def refresh(self) -> None:
         uid = self.current_uid()
+        if uid != self._last_rendered_uid:
+            self._clear_event_filter_values()
+            self._last_rendered_uid = uid
         records: list[dict] = []
         error = ""
         if uid:
@@ -471,11 +762,14 @@ class GachaPage(CustomTab):
                 records = self.store.load(uid)
             except GachaStoreError as exc:
                 error = str(exc)
+        if error:
+            self._render_read_error()
+            self._loaded = True
+            self.status.setText(error)
+            return
         self._render(gacha_analysis.summarise(records))
         self._loaded = True
-        if error:
-            self.status.setText(error)
-        elif not uid:
+        if not uid:
             self.status.setText(_tr(
                 "暂无本机记录。点击「同步官方记录」或「导入 JSON」开始。",
                 "No local records yet. Use Sync official records or Import JSON.",
@@ -489,6 +783,11 @@ class GachaPage(CustomTab):
             self.status.setText(_tr("已读取 {n} 条本机记录。", "{n} local record(s) loaded.").format(n=len(records)))
 
     def _render(self, summary: dict) -> None:
+        self.error_state.hide()
+        for widget in (
+            self.stats_row, self.pool_header, self.pool_card, self.events_header, self.event_card,
+        ):
+            widget.show()
         self._summary = summary
         self.total_label.setText(str(summary["total_pulls"]))
         self.five_label.setText(str(summary["five_stars"]))
@@ -509,6 +808,23 @@ class GachaPage(CustomTab):
         self.remove_button.setEnabled(bool(self.current_uid()) and self._sync_worker is None)
         self.import_button.setEnabled(self._sync_worker is None)
 
+    def _render_read_error(self) -> None:
+        """Show a dedicated error state instead of misreporting an empty account."""
+        self._render(gacha_analysis.summarise([]))
+        for widget in (
+            self.stats_row, self.pool_header, self.pool_card, self.events_header, self.event_card,
+        ):
+            widget.hide()
+        self.total_label.setText(UNKNOWN)
+        self.five_label.setText(UNKNOWN)
+        self.average_label.setText(UNKNOWN)
+        self.average_up_label.setText(UNKNOWN)
+        self.limited_label.setText(UNKNOWN)
+        self.limited_caption.setText(_tr("限定 UP 率（读取失败）", "Limited UP rate (read failed)"))
+        self.error_state.show()
+        self.export_button.setEnabled(False)
+        self.remove_button.setEnabled(bool(self.current_uid()) and self._sync_worker is None)
+
     def showEvent(self, event):  # noqa: N802 - Qt override
         super().showEvent(event)
         if not self._loaded:
@@ -520,6 +836,7 @@ class GachaPage(CustomTab):
         self._arrange_pool_cards()
         self._arrange_metric_cards()
         self._arrange_action_buttons()
+        self._arrange_event_filters()
 
     def resizeEvent(self, event):  # noqa: N802 - Qt override
         super().resizeEvent(event)

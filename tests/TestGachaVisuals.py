@@ -74,7 +74,7 @@ class GachaVisualHelpersTest(unittest.TestCase):
         off = {"limited": True, "is_up": False}
         standard = {"limited": False, "is_up": False}
         self.assertEqual(event_result(up), (_tr("UP", "UP"), "accent"))
-        self.assertEqual(event_result(off), (_tr("未UP", "Off-rate"), "warning"))
+        self.assertEqual(event_result(off), (_tr("未UP", "Off-rate"), "danger"))
         self.assertEqual(event_result(standard), (_tr("常驻", "Standard"), "neutral"))
         self.assertEqual((event_tone(up), event_tone(off), event_tone(standard)), ("gold", "violet", "teal"))
 
@@ -254,7 +254,11 @@ class GachaPageVisualSmokeTest(unittest.TestCase):
             empty.resize(900, 1000)
             empty.show()
             pump()
-            assert len(empty.findChildren(GachaEmptyState)) == 2
+            visible_empty_states = [
+                state for state in empty.findChildren(GachaEmptyState) if state.isVisible()
+            ]
+            assert len(visible_empty_states) == 2
+            assert not empty.error_state.isVisible()
             for width in (900, 620):
                 empty.resize(width, 1000)
                 pump()

@@ -7,7 +7,9 @@
 
 ## Display
 
-The page uses original monochrome line icons and cards that follow the light or dark theme to distinguish the five pools, overview figures, and 5★ results. It shows no character portraits and neither uses nor downloads game artwork. Each pool card emphasizes current pity and progress; the 5★ history labels results as UP, Off-rate, or Standard and shows both the pool's 5★ interval and the limited pool's UP interval. Narrower windows rearrange the pool cards into two columns or one, while the 5★ history keeps every record inside its own scrollable area.
+The page uses original monochrome line icons and cards that follow the light or dark theme to distinguish the five pools, overview figures, and 5★ results. It shows no character portraits and neither uses nor downloads game artwork. Each pool card emphasizes current pity and progress; the 5★ history labels results as UP, Off-rate, or Standard and shows both the pool's 5★ interval and the limited pool's UP interval. Narrower windows rearrange the pool cards into two columns or one, while the 5★ history stays in its own scrollable area and loads 40 rows at a time so the full history can be revealed page by page.
+
+The 5★ history can search character or motive names, pools, dates, and other displayed text. Separate terms with spaces and all terms must match; case and full-width/half-width differences are ignored. It can also be filtered by pool and result. Filters affect only the list, never the overview or pool statistics; no match shows a dedicated empty state that **Clear filters** can dismiss. Changing a filter returns the list to the top.
 
 The icons, colors, and progress bars only make existing records easier to read. They do not change the definitions above and are not meant to reproduce in-game rarity colors, pity presentation, or drop probabilities.
 
@@ -54,6 +56,7 @@ Avg pulls / 5★ and Avg pulls / UP 5★ are statistical means based on the avai
 - **Lower bound**: when the page shows "≥n (earlier history may be missing)", the available records contain no reset anchor for that pool. Real pity may be higher, so the number must not be treated as exact progress.
 - **Invalid records**: if records exceed the validation ceiling or a pull reaches a reset boundary without a valid reset, the page shows "Invalid records" and does not produce a pity conclusion. Check the record source or sync result; do not treat it as usable pity.
 - **Debut limit**: pool `4001` is checked against cumulative pulls. Even if pull 50 was a 5★, the page still reports the debut limit reached once 50 pulls have been recorded. An invalid boundary takes priority over the debut-limit display.
+- **Read failure**: when the local record file cannot be read because of permissions or a lock, the page shows a dedicated error state and marks the overview figures with — rather than presenting a zero-pull empty account or overwriting the file. Check whether the file is in use, or back it up and fix its permissions; refreshing after the problem file is removed restores the normal view.
 
 These conclusions apply only to the records currently available on this PC. Missing history is never treated as zero pity, and the page does not present unsupported official probabilities or a whole-account true average.
 

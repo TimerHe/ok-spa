@@ -66,8 +66,14 @@ class GachaStore:
         if not path.exists():
             return []
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, RecursionError) as exc:
+            text = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise GachaStoreError(
+                "读取本机抽卡记录失败，原文件未改动。请检查文件权限或是否被占用。"
+            ) from exc
+        try:
+            data = json.loads(text)
+        except (ValueError, RecursionError) as exc:
             raise GachaStoreError("本机抽卡记录文件已损坏，未覆盖原文件。") from exc
         if not isinstance(data, dict):
             raise GachaStoreError("本机抽卡记录内容异常，未覆盖原文件。")
