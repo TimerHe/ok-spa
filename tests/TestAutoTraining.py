@@ -3058,6 +3058,40 @@ class TestTrainingGoalFollow(unittest.TestCase):
                                 self._w("资金筹集", 656, 858), self._w("前往", 1523, 858)])
         self.assertEqual(clipped[1], [])
 
+    def test_goal_layout_ignores_counter_noise_outside_the_title_column(self):
+        # Real failing run (2026-12-24 00:25): on the 手法钻研材料 overview OCR
+        # read the supported dungeon 凶手的执意 plus a stray letter from the
+        # numbers showing through the translucent panel, right of the title.
+        # The polluted title then failed the supported-dungeon check.
+        words = [
+            self._w("手法钻研材料", 622, 352),
+            self._w("凶手的执意", 668, 448),
+            self._w("30", 1386, 448),
+            self._w("a", 1190, 472),
+            self._w("8", 1284, 472),
+            self._w("前往", 1524, 448),
+            self._w("更换培养目标", 1472, 832),
+        ]
+        headers, cards = _goal_layout(words)
+        self.assertEqual(headers, [("手法钻研材料", 352)])
+        self.assertEqual([(owner, title, point) for owner, title, point, _y in cards], [
+            ("手法钻研材料", "凶手的执意", (1524, 448)),
+        ])
+        # Template 38 shows 1798450 / 409 through the panel in the same band;
+        # neither may leak into the titles even if OCR returns them as words.
+        polluted = self._words38() + [self._w("1798450", 1262, 472),
+                                      self._w("409", 1276, 669)]
+        cards = _goal_layout(polluted)[1]
+        self.assertEqual([title for _owner, title, _point, _y in cards],
+                         ["资金筹集", "实战锻炼"])
+        # A stray Latin letter merged into the title box itself is trimmed too.
+        merged = [self._w("手法钻研材料", 622, 352),
+                  self._w("凶手的执意a", 668, 448),
+                  self._w("30", 1386, 448), self._w("前往", 1524, 448)]
+        self.assertEqual(_goal_layout(merged)[1][0][1], "凶手的执意")
+        self.assertEqual(_goal_choice("手法钻研材料", [("凶手的执意", True)]),
+                         (["凶手的执意"], ""))
+
     def test_goal_choice_collects_every_supported_stamina_consuming_task(self):
         self.assertEqual(_goal_choice("阅历材料", [("实战锻炼", True)]), (["实战锻炼"], ""))
         # Several paid tasks under one material are all farmed, in page order.

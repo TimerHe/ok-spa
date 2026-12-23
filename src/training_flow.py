@@ -125,6 +125,12 @@ _GOAL_SCROLL_SAFE = 300
 _GOAL_SCROLL_MAX = 8
 _GOAL_ACTION = "前往"
 _GOAL_OTHER = ("更换培养目标", "前往")
+# Card titles are left-aligned at x≈600 and even the longest free-task title
+# ends before x≈900.  The translucent panel lets resource/currency counters
+# show through further right (x≈1080-1300, e.g. ``1798450``/``409`` on
+# templates 38/39); OCR occasionally reads such a fragment as a letter.  Only
+# words inside the title column may become part of a card title.
+_GOAL_TITLE_RIGHT = 960
 _STAMINA_THRESHOLD = 130
 
 
@@ -629,7 +635,7 @@ def _goal_layout(words):
             word for word in words
             if word != button
             and abs(word.y - button.y) <= 24
-            and 540 <= word.x < 1250
+            and 540 <= word.x < _GOAL_TITLE_RIGHT
             and word.text not in GOAL_MATERIALS
             and word.text not in _GOAL_OTHER
             and not re.fullmatch(r"[0-9/]+", word.text)
@@ -637,7 +643,13 @@ def _goal_layout(words):
         if not row:
             continue
         row.sort(key=lambda word: (round(word.y / 14), word.x))
+        # A stray Latin letter (OCR reading of a cost/counter digit that got
+        # merged into the title box) never belongs to a dungeon title; drop
+        # ASCII alphanumeric noise at the edges instead of rejecting the card.
         title = "".join(word.text for word in row)
+        title = re.sub(r"^[0-9A-Za-z]+|[0-9A-Za-z]+$", "", title)
+        if not title:
+            continue
         owner = None
         for material, header_y in headers:
             if header_y < button.y - 20:
