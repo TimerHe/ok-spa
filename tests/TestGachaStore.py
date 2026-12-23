@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from src import gacha_analysis as analysis
 from src.gacha_store import GachaStore, GachaStoreError
@@ -46,6 +47,8 @@ class TestGachaStore(unittest.TestCase):
     def test_accounts_ignores_corrupt_or_unsafe_files(self):
         self.store.save("10001", [_record(1)])
         (self.directory / "records_bad.json").write_text("{broken", encoding="utf-8")
+        (self.directory / "records_array.json").write_text("[]", encoding="utf-8")
+        (self.directory / "records_number.json").write_text("123", encoding="utf-8")
         (self.directory / "records_evil.json").write_text(
             json.dumps({"uid": "../escape", "records": []}), encoding="utf-8",
         )
@@ -57,6 +60,59 @@ class TestGachaStore(unittest.TestCase):
         with self.assertRaises(GachaStoreError):
             self.store.merge("10001", [_record(1)])
         self.assertEqual(path.read_text(encoding="utf-8"), "{broken")
+
+    def test_load_validates_document_version_shape_and_records(self):
+        path = self.directory / "records_10001.json"
+        good = _record(1)
+        bad_documents = [
+            [], 123, {"uid": "10001", "records": [good]},
+            {"version": None, "uid": "10001", "records": [good]},
+            {"version": 2, "uid": "10001", "records": [good]},
+            {"version": "1", "uid": "10001", "records": [good]},
+            {"version": 1.0, "uid": "10001", "records": [good]},
+            {"version": True, "uid": "10001", "records": [good]},
+            {"version": 1, "uid": "另一个账号", "records": [good]},
+            {"version": 1, "uid": "10001", "records": "bad"},
+            {"version": 1, "uid": "10001", "records": [dict(good, time="")]},
+            {"version": 1, "uid": "10001", "records": [dict(good, name="")]},
+            {"version": 1, "uid": "10001", "records": [dict(good, rarity=99)]},
+            {"version": 1, "uid": "10001", "records": [dict(good, level=True)]},
+            {"version": 1, "uid": "10001", "records": [dict(good, uid="另一个账号")]},
+            {"version": 1, "uid": "10001", "records": ["不是对象"]},
+            {"version": 1, "uid": "10001", "records": [None]},
+            {"version": 1, "uid": "10001", "records": [1]},
+        ]
+        for document in bad_documents:
+            with self.subTest(document=document):
+                raw = json.dumps(document, ensure_ascii=False)
+                path.write_text(raw, encoding="utf-8")
+                with self.assertRaises(GachaStoreError):
+                    self.store.load("10001")
+                self.assertEqual(path.read_text(encoding="utf-8"), raw)
+
+    def test_save_and_merge_reject_bad_records_without_touching_disk(self):
+        path = self.directory / "records_10001.json"
+        bad = [dict(_record(1), pool_id=""), dict(_record(2), rarity=4.5)]
+        for records in bad:
+            with self.subTest(records=records), self.assertRaises(GachaStoreError):
+                self.store.save("10001", records)
+            self.assertFalse(path.exists())
+        self.store.save("10001", [_record(1)])
+        before = path.read_text(encoding="utf-8")
+        for records in bad:
+            with self.subTest(records=records), self.assertRaises(GachaStoreError):
+                self.store.merge("10001", records)
+            with self.subTest(records=records), self.assertRaises(GachaStoreError):
+                self.store.save("10001", records)
+            self.assertEqual(path.read_text(encoding="utf-8"), before)
+
+    def test_delete_reports_file_lock_or_permission_failure(self):
+        self.store.save("10001", [_record(1)])
+        path = self.directory / "records_10001.json"
+        with patch.object(Path, "unlink", side_effect=PermissionError("文件被占用")):
+            with self.assertRaisesRegex(GachaStoreError, "删除本机抽卡记录失败"):
+                self.store.delete("10001")
+        self.assertTrue(path.exists())
 
     def test_invalid_uid_is_rejected(self):
         with self.assertRaises(GachaStoreError):

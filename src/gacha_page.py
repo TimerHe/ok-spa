@@ -234,6 +234,8 @@ class GachaPage(CustomTab):
         stats_layout.addWidget(card, 1)
         card, self.average_label = self._stat_card(_tr("平均出金抽数", "Avg pulls per 5★"))
         stats_layout.addWidget(card, 1)
+        card, self.average_up_label = self._stat_card(_tr("平均UP抽数", "Avg pulls per UP 5★"))
+        stats_layout.addWidget(card, 1)
         self.limited_caption = Label(_tr("限定 UP 率", "Limited UP rate"), "caption", self.content)
         card = Card(self.content)
         limited_layout = QVBoxLayout(card)
@@ -270,11 +272,14 @@ class GachaPage(CustomTab):
             _tr(
                 "「出金间隔」按卡池内每抽累计，出五星后归零；限定 UP 卡的「UP 间隔」只在抽到 UP 五星后归零。"
                 "已满 50 抽的首演池不再继续累计。显示「≥」表示记录起点未知，真实垫抽可能更高；"
-                "记录互相矛盾时只提示异常，不给出垫抽结论。",
+                "记录互相矛盾时只提示异常，不给出垫抽结论。平均出金与平均UP抽数按卡池内已结算到目标五星的"
+                "记录计算，不含尚未出货的当前垫抽；缺少更早记录时可能偏低。",
                 "Pulls-per-5★ counts every pull in a pool and resets on any 5★; the UP interval for "
                 "limited pools resets only on an UP 5★. The 50-pull debut pool stops accumulating at "
                 "its limit. \u2265 means the starting history is unknown, so real pity may be higher; "
-                "contradictory records are flagged instead of producing a pity conclusion.",
+                "contradictory records are flagged instead of producing a pity conclusion. Average pulls "
+                "per 5★ and per UP 5★ only count completed in-pool windows ending at that target, not "
+                "ongoing pity, and can be low when earlier history is missing.",
             ),
             "caption", self.content, word_wrap=True,
         )
@@ -313,15 +318,17 @@ class GachaPage(CustomTab):
     def refresh(self) -> None:
         uid = self.current_uid()
         records: list[dict] = []
+        error = ""
         if uid:
             try:
                 records = self.store.load(uid)
             except GachaStoreError as exc:
-                self.status.setText(str(exc))
-                records = []
+                error = str(exc)
         self._render(gacha_analysis.summarise(records))
         self._loaded = True
-        if not uid:
+        if error:
+            self.status.setText(error)
+        elif not uid:
             self.status.setText(_tr(
                 "暂无本机记录。点击「同步官方记录」或「导入 JSON」开始。",
                 "No local records yet. Use Sync official records or Import JSON.",
@@ -339,6 +346,7 @@ class GachaPage(CustomTab):
         self.total_label.setText(str(summary["total_pulls"]))
         self.five_label.setText(str(summary["five_stars"]))
         self.average_label.setText(_number(summary["average_five_stars"]))
+        self.average_up_label.setText(_number(summary["average_up_five_stars"]))
         rate = summary["limited_up_rate"]
         self.limited_label.setText(UNKNOWN if rate is None else f"{rate * 100:.1f}%")
         self.limited_caption.setText(
@@ -481,7 +489,7 @@ class GachaPage(CustomTab):
                 self.status.setText(_tr("导入失败：文件过大。", "Import failed: file is too large."))
                 return False
             payload = json.loads(source.read_text(encoding="utf-8-sig"))
-        except (OSError, UnicodeError, ValueError):
+        except (OSError, UnicodeError, ValueError, RecursionError):
             self.status.setText(_tr("导入失败：文件不是可读取的 JSON 或编码不是 UTF-8。", "Import failed: file is not readable UTF-8 JSON."))
             return False
         return self.import_payload(payload, self.current_uid() or None)
@@ -523,7 +531,7 @@ class GachaPage(CustomTab):
             return False
         try:
             removed = self.store.delete(uid)
-        except (OSError, GachaStoreError) as exc:
+        except GachaStoreError:
             self.status.setText(_tr("删除失败：请检查文件权限。", "Delete failed: check file permissions."))
             return False
         self._refresh_accounts("")

@@ -23,6 +23,7 @@ The page reports only what available records support. It does not estimate drop 
 | Total pulls | All recorded pulls for the account, including the current pity after the last 5★ |
 | 5★ / 4★ | Count of records at that rarity |
 | Avg pulls / 5★ | Sum of each pool's in-pool position of its last 5★ divided by the total number of 5★; equivalently, sum over pools of `last 5★ position ÷ that pool's 5★ count`. Does not include pity after the last 5★. Shows — when there are no 5★ records |
+| Avg pulls / UP 5★ | Limited-UP pools only: sum of each pool's in-pool position of its last UP 5★ divided by the number of limited UP 5★ records. Off-rate standard 5★ records and pity after the last UP are excluded. Shows — when there are no limited UP 5★ records |
 | Limited UP rate | Only 5★ records from pools with a limited UP: `UP 5★ ÷ all 5★ in those pools`. 4★ records are excluded from both sides, and ongoing pity is not in the denominator. Shows — when there are no such 5★ records |
 | Current pity | Resets on an UP 5★ in limited UP pools, and on any 5★ in the other pools; accumulated separately for each of the five pools |
 | Pulls since last 5★ (5★ history) | The pull's cumulative in-pool position since the previous 5★; any 5★ resets it |
@@ -40,7 +41,7 @@ The current analysis distinguishes pools using NekoGame's definitions below. The
 | `1002` | Permanent Monologue (固定独白) | Any 5★ | 80 | Standard motive pool |
 | `4001` | Debut Feature (首演剧目) | Any 5★ | 50 | After 50 cumulative pulls the page reports the debut limit reached and stops accumulating |
 
-Avg pulls / 5★ is a statistical mean based on these validation thresholds, not the mathematical expectation of a complete cycle, and not the official combined 5★ rate.
+Avg pulls / 5★ and Avg pulls / UP 5★ are statistical means based on the available records and the definitions above. They are not the mathematical expectation of a complete cycle, the official combined 5★ rate, or the expected pulls per UP.
 
 ## Missing history and invalid records
 

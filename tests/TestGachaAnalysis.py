@@ -176,6 +176,70 @@ class GachaAnalysisTest(unittest.TestCase):
         self.assertEqual([event["name"] for event in summary["five_star_events"]],
                          ["固定常驻", "独白常驻", "剧目UP", "剧目常驻"])
 
+    def test_average_up_counts_only_completed_windows_in_up_pools(self):
+        rows = []
+        # 剧目：第 10 抽出了 UP，之后又垫了 5 抽，未结算的垫抽不进入平均。
+        rows.extend(row(pool="2001", name=f"剧目垫抽{index}") for index in range(9))
+        rows.append(row(pool="2001", level=4, name="剧目UP"))
+        rows.extend(row(pool="2001", name=f"剧目新垫抽{index}") for index in range(5))
+        # 常驻池的五星再多，也不影响限定池的平均 UP。
+        rows.append(row(pool="1001", level=3, name="常驻五星"))
+        rows.extend(row(pool="1001", name=f"常驻垫抽{index}") for index in range(20))
+        # 独白：第 1 抽歪了，第 20 抽 UP；随后又歪在第 21 抽，第 40 抽 UP。
+        rows.append(row(pool="3001", level=3, name="独白常驻一"))
+        rows.extend(row(pool="3001", name=f"独白垫抽A{index}") for index in range(18))
+        rows.append(row(pool="3001", level=4, name="独白UP一"))
+        rows.append(row(pool="3001", level=3, name="独白常驻二"))
+        rows.extend(row(pool="3001", name=f"独白垫抽B{index}") for index in range(18))
+        rows.append(row(pool="3001", level=4, name="独白UP二"))
+        rows.extend(row(pool="3001", name=f"独白新垫抽{index}") for index in range(5))
+        for index, item in enumerate(rows):
+            item["time"] = f"2026-12-01 10:{index // 60:02d}:{index % 60:02d}"
+        records = ga.normalise_records("10001", rows)
+        summary = ga.summarise(records)
+        pools = {pool["pool_id"]: pool for pool in summary["pools"]}
+        self.assertEqual((pools["2001"]["average_up_five_stars"], pools["2001"]["up_five_stars"]), (10.0, 1))
+        self.assertEqual((pools["3001"]["average_up_five_stars"], pools["3001"]["up_five_stars"]), (20.0, 2))
+        self.assertIsNone(pools["1001"]["average_up_five_stars"])
+        # 仅三个限定 UP：10 + 40 抽，平均 50 / 3；未完成垫抽、常驻池与首演池均不混入。
+        self.assertAlmostEqual(summary["average_up_five_stars"], 50 / 3)
+        self.assertEqual(summary["limited_up"], 3)
+
+    def test_import_rejects_explicit_empty_record_lists(self):
+        good = {"name": "物品", "rank_type": 5, "is_up": False,
+                "time": "2026-12-01 10:00:00", "gacha_type": "1001"}
+        bad_payloads = [
+            {"list": []},
+            {"records": []},
+            {"list": [], "records": [good]},
+            {"records": [], "list": [good]},
+            {"silverpalace": [{"uid": "10001", "list": []}], "list": [good]},
+            {"silverpalace": [{"uid": None, "records": []}]},
+        ]
+        for payload in bad_payloads:
+            with self.subTest(payload=payload), self.assertRaises(ga.GachaFormatError):
+                ga.parse_import(payload, "10001")
+        # 缺少记录容器、格式完全不对的载荷也不能被当作“成功导入零条”。
+        for payload in ({}, {"info": {"uid": "10001"}}, {"list": "bad"}):
+            with self.subTest(payload=payload), self.assertRaises(ga.GachaFormatError):
+                ga.parse_import(payload, "10001")
+
+    def test_record_count_and_field_limits(self):
+        max_uid = "x" * ga.MAX_UID_LENGTH
+        self.assertEqual(len(ga.normalise_records(max_uid, [row()])), 1)
+        with self.assertRaises(ga.GachaFormatError):
+            ga.normalise_records("x" * (ga.MAX_UID_LENGTH + 1), [row()])
+        cases = [
+            [row(name="名" * (ga.MAX_NAME_LENGTH + 1))],
+            [row(item_type="类" * (ga.MAX_ITEM_TYPE_LENGTH + 1))],
+            [row(pool="9" * (ga.MAX_POOL_ID_LENGTH + 1))],
+            [row(pool="9001", pool_name="池" * (ga.MAX_POOL_NAME_LENGTH + 1))],
+            [row()] * (ga.MAX_RECORDS + 1),
+        ]
+        for rows in cases:
+            with self.subTest(length=len(rows)), self.assertRaises(ga.GachaFormatError):
+                ga.normalise_records("10001", rows)
+
     def test_empty_summary_is_safe(self):
         summary = ga.summarise([])
         self.assertEqual((summary["total_pulls"], summary["five_stars"], summary["pools"]), (0, 0, []))
