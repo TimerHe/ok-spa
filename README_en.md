@@ -11,7 +11,7 @@
   <a href="https://yibotvt.github.io/en/docs/getting-started/"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white" alt="Windows 10 / 11"></a>
 </p>
 
-<p align="center">QQ developer group <a href="https://qm.qq.com/q/y2ywxNbINq"><strong>1140933253</strong></a></p>
+<p align="center">QQ group <a href="https://qm.qq.com/q/gkZUCKG3x6"><strong>230128311</strong></a></p>
 
 <p align="center"><strong>English</strong> · <a href="README.md">简体中文</a></p>
 <p align="center">
@@ -96,7 +96,7 @@ Chinese documentation is available on the official website at [简体中文](htt
 
 ## Feedback
 
-Found a problem or have a feature suggestion? Reach us through [GitHub Issues](https://github.com/yiboTvT/ok-spa/issues) or the [QQ developer group 1140933253](https://qm.qq.com/q/y2ywxNbINq). When reporting a problem, include the ok-spa version, Windows version, game resolution, task name, and steps to reproduce, along with the relevant logs from `logs/`, or export the log archive directly on the Logs page: when a task stops on an exception, partially completes, or is blocked, ok-spa automatically saves the frame to `screenshots/error/` with an error banner, numbered boxes for recent clicks or template matches, and a same-name JSON sidecar. The annotated diagnostics are packed into the exported archive together with the runtime environment, capture-health statistics and a redacted copy of the settings (redaction is best-effort, so review the archive before sharing). Mask UIDs, character names, and personal paths in screenshots.
+Found a problem or have a feature suggestion? Reach us through [GitHub Issues](https://github.com/yiboTvT/ok-spa/issues) or the [QQ group 230128311](https://qm.qq.com/q/gkZUCKG3x6). When reporting a problem, include the ok-spa version, Windows version, game resolution, task name, and steps to reproduce, along with the relevant logs from `logs/`, or export the log archive directly on the Logs page: when a task stops on an exception, partially completes, or is blocked, ok-spa automatically saves the frame to `screenshots/error/` with an error banner, numbered boxes for recent clicks or template matches, and a same-name JSON sidecar. The annotated diagnostics are packed into the exported archive together with the runtime environment, capture-health statistics and a redacted copy of the settings (redaction is best-effort, so review the archive before sharing). Mask UIDs, character names, and personal paths in screenshots.
 
 Before contributing code, documentation, or tests, please read the [Contributing Guide](CONTRIBUTING_en.md).
 
