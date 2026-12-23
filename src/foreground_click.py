@@ -21,9 +21,18 @@ from __future__ import annotations
 import time
 
 import src.compat.ok_script.window_probe as window_probe
+from src.compat.ok_script.gesture_gate import (
+    GestureTicketDenied,
+    issue_foreground_ticket,
+)
 from src.compat.ok_script.interactions import (
     is_cursor_sync_interaction,
     is_foreground_interaction,
+)
+from src.compat.ok_script.mouse_suppression import (
+    ReleaseCancellation,
+    click_with_mouse_suppression,
+    mouse_suppression_enabled,
 )
 from src.click_timing import CLICK_AFTER_SLEEP, CLICK_HOLD_SECONDS, CLICK_HOVER_SECONDS
 from src.frame_geometry import (
@@ -206,12 +215,45 @@ def click_training_point(task, point, raw_shape, geometry=None):
         task.move(raw_x, raw_y)
         time.sleep(CLICK_HOVER_SECONDS)
         refuse_if_unsafe()
-        task.click(
-            raw_x,
-            raw_y,
-            down_time=CLICK_HOLD_SECONDS,
-            after_sleep=CLICK_AFTER_SLEEP,
-        )
+        if not mouse_suppression_enabled(task):
+            task.click(
+                raw_x,
+                raw_y,
+                down_time=CLICK_HOLD_SECONDS,
+                after_sleep=CLICK_AFTER_SLEEP,
+            )
+            return
+        guard = None
+        ticket = None
+        try:
+            # P0-1's release notification must cancel before the controller can
+            # send a press, and again before handing over its armed lease.
+            guard = ReleaseCancellation(task)
+            try:
+                ticket = issue_foreground_ticket(task, hwnd=window, point=screen)
+            except GestureTicketDenied as error:
+                raise ForegroundClickError(
+                    f"目标状态在发送前发生变化（{error.code}），未向历练界面发送真实点击"
+                ) from error
+            if not ticket.claim():
+                raise ForegroundClickError(
+                    "目标状态在发送前发生变化（ticket_not_claimed），未向历练界面发送真实点击"
+                )
+            click_with_mouse_suppression(
+                task,
+                ticket,
+                raw_x,
+                raw_y,
+                guard=guard,
+                before_dispatch=refuse_if_unsafe,
+                after_sleep=CLICK_AFTER_SLEEP,
+                foreground_check=lambda: window.is_foreground() is True,
+            )
+        finally:
+            if ticket is not None:
+                ticket.finish("not_attempted")
+            if guard is not None:
+                guard.close()
     except ForegroundClickError:
         raise
     except Exception as error:
