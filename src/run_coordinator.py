@@ -18,6 +18,7 @@ import threading
 from ok import Logger
 
 from src.compat.ok_script.executor_contract import executor_contract_issues, stop_sequence_issues
+from src.compat.ok_script.gesture_gate import invalidate_foreground_tickets
 from src.held_inputs import release_held_inputs
 from src.input_guard import is_background_interaction
 from src.runtime_clock import ActiveClock, timing_paused
@@ -54,6 +55,10 @@ def stop_executor(executor, controller=None):
         or executor.exit_event.is_set()
     ):
         return False
+    # Stop revokes every foreground gesture ticket issued before this moment;
+    # a gesture that was between its user-input check and its click must not
+    # send anything after the user asked to stop.
+    invalidate_foreground_tickets("stop")
     if controller is not None and getattr(controller, "starting", False):
         controller.cancel_start()
     # executor.stop() shuts down the entire application. Pause scheduling instead.
@@ -257,6 +262,8 @@ class RunCoordinator:
                 # not wait for the next framework sleep boundary.  Release any
                 # held keys/buttons now, through the raw backend, and let
                 # listeners reset their logical hold before it becomes stale.
+                # ``release_held_inputs`` also cancels in-flight foreground
+                # gesture tickets before dispatching any release.
                 release_held_inputs(executor)
             self._was_timing_paused = paused_now
             if self._is_blocked():
@@ -330,6 +337,8 @@ class RunCoordinator:
         # Freeze the project's active-time clock and release inputs *before*
         # executor.pause emits its Qt signal (where foreground mouse_up is
         # already blocked by the capture backend).
+        # ``release_held_inputs`` notifies registered release hooks (foreground
+        # gesture tickets are revoked there) before it sends a release.
         self._pause_clock()
         self._owned_pauses.add(PAUSE_FOCUS)
         self._owned_task = getattr(executor, "current_task", None)
