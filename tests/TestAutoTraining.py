@@ -19,7 +19,7 @@ from ok.device.interaction_methods import (
     PynputInteraction as FrameworkPynputInteraction,
 )
 
-from src.activity_nav import make_hit
+from src.activity_nav import NavigationError, make_hit
 from src.daily import ModuleResult
 from src.daily_rewards import RewardsError
 from src.daily_rewards_reader import gray
@@ -1307,7 +1307,34 @@ class TestTrainingFlowExit(unittest.TestCase):
         marker = _reward_marker(frame, hit)
         self.assertEqual(marker.page, "reward_right_small")
         self.assertEqual(marker.reward_dx, 86)
-        self.assertEqual(thresholds, {"training_mark_close": .65, "training_mark": .54})
+        # The strict template already found the crest; do not ask the
+        # permissive fallback as well.
+        self.assertEqual(thresholds, {"training_mark_close": .65})
+
+    def test_reward_marker_does_not_query_the_permissive_crest_after_close_matches(self):
+        # Regression for #60: on the reported frame the close crest matched at
+        # the true marker, while the low-threshold regular template also hit
+        # background scenery.  make_hit() rejects multiple regular matches, so
+        # probing it after close had succeeded turned a valid marker into
+        # ``视觉目标存在多个匹配：training_mark``.
+        frame = np.full((1080, 1920, 3), 35, np.uint8)
+        asked = []
+
+        def hit(name, *args, **kwargs):
+            asked.append(name)
+            if name in {"hud_h", "hud_alt"}:
+                return 960, 540
+            if name in {"training_reward_side", "training_mark_close"}:
+                return 1522, 307
+            if name == "training_mark":
+                raise NavigationError("视觉目标存在多个匹配：training_mark")
+            return None
+
+        marker = _reward_marker(frame, hit)
+        self.assertEqual(marker.page, "reward_right")
+        self.assertEqual(marker.reward_dx, 562)
+        self.assertTrue(marker.reward_crest)
+        self.assertNotIn("training_mark", asked)
 
     def test_reward_marker_separates_label_less_forward_crest_from_behind_side_form(self):
         # The wide side template also matches the behind/overshot form.  The

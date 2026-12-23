@@ -504,16 +504,26 @@ def _reward_marker(frame, hit):
     # Live frames measure .89/.98 for that label-less forward crest, while the
     # side-only behind form measures only .36/.46.  Keep the distance readout as
     # a second, independent confirmation for the nearer side-on form.
-    side = hit("training_reward_side", 50, 100, 1870, 700, .70)
+    # Prefer the strict forward-crest template.  Only when it misses may the
+    # permissive fallback be queried: the latter accepts translucent crests at
+    # .54, and on real frames it also picks up background scenery.  Probing it
+    # unconditionally turned such a background hit into "multiple matches"
+    # even though the close crest had already located the marker (#60).
     close = hit("training_mark_close", 360, 140, 1560, 435, .65)
-    regular = hit("training_mark", 360, 140, 1560, 435, .54)
-    marker = side or close or regular
+    regular = None
+    if not close:
+        regular = hit("training_mark", 360, 140, 1560, 435, .54)
+    marker = close or regular
+    forward_crest = bool(marker)
+    if not marker:
+        # The wide side crest is also used by the behind/overshot form; it is
+        # only a fallback for positions the forward crest has not confirmed.
+        marker = hit("training_reward_side", 50, 100, 1870, 700, .70)
     if not marker:
         # The fight is over and the open-world HUD is present, but the
         # reachable reward is behind us or outside the camera view.  Keep this
         # separate from ``unknown``: only the post-battle caller may turn.
         return Scene("reward_scan")
-    forward_crest = bool(close or regular)
     readout = _reward_distance_visible(frame, marker[0], marker[1])
     if not forward_crest and not readout:
         # Only the wide side template matched and there is no distance text.
