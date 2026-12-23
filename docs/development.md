@@ -76,6 +76,8 @@ py -3.12 -m venv .venv
 
 ok-spa 启动时会于 ok-script 初始化前检查抓屏能力。在 Windows 10 2004（build 19041）及更新系统上，如果系统提供 ok-script 需要的 WinRT `GraphicsCaptureItem` 接口，会允许 ok-script 将 WGC（Windows Graphics Capture）视为可用；更旧的系统或接口不可用、激活失败时，沿用 ok-script 原有的可用性判断与抓屏回退，不会修改已安装的 ok-script 文件。实际选中 WGC、BitBlt 还是其他后端仍由 ok-script 决定，能否稳定抓帧也取决于显卡驱动、游戏窗口模式和运行会话；如遇问题时请记录 Windows 版本、窗口模式与日志中的抓屏后端信息。
 
+**黑帧回退** 在 `src/capture_fallback.py`：ok-script 3.0.31 的 `ok/device/capture_methods/update.py` 只在某个后端拿不到第一帧（`WGC_FIRST_FRAME_TIMEOUT`）时换下一个，返回黑帧算成功，因此「能抓帧但整屏黑」不会自动换后端（上游 issue #46：Win11 2560×1440 下待办事项界面 WGC 全黑）。该适配器包装 `ok.device.capture_methods.base.BaseCaptureMethod.get_frame`（幂等 marker，登记在 `INSTALLER_REGISTRY` 的 `install_capture_fallback`，由 `_install_foundations()` 在 `OK(config)` 之前安装），逐帧用 `blank_frame()` 判断近黑（`max<=24` 且 `mean<6`，四通道帧先丢掉 alpha，避免 BGRA 全黑帧的 alpha=255 把画面判成亮），同一后端连续 `BLANK_RUN=3` 帧近黑才动作：按 `config['capture_method']` 的顺序取下一个未尝试后端，经公共 `DeviceManager.set_capture()` 切换（与子会话切换同一入口），最多 `MAX_SWITCHES=2` 次，之后写错误日志不再尝试；切过或切失败（异常、被拒）都记为 exhausted 并停手，永不抛出，抓屏本身不受影响。子会话（`device_manager.in_child_session`）与不在配置列表里的后端（如 ChildSession）不参与切换；`observe()` 只看帧，`reset()` 供测试或新运行清零。刻意用「连续多帧」而不是单帧，避免剧情淡入淡出/加载过场误切换。实现细节见模块 docstring，测试见 `tests/TestCaptureFallback.py`（黑帧判定、合法灰帧、连续帧阈值、逐级切换、上限、拒绝/异常不抛、子会话跳过、安装幂等与注册表一致）。移除条件：ok-script 自己把持续黑帧视为后端失效并回退时删除该适配器。
+
 ## 检查与测试
 
 ```powershell

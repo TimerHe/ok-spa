@@ -98,6 +98,8 @@ Notes:
 
 ok-spa automatically checks the screen-capture methods supported by the system at startup; manual configuration is usually unnecessary. If frames stop updating or tasks cannot recognize the screen, first make sure the game window is displayed normally, not minimized or fully covered, and running in a normal interactive Windows desktop session. When reporting a problem, include your Windows version, game window mode, and the capture information from the log.
 
+**A fully black picture that still responds** (you can open screens, but tasks recognize nothing) usually means the current capture backend cannot see that screen: WGC returns all-black frames on some screens or resolutions, and ok-script only falls back when the *first* frame never arrives, so a black frame counts as healthy. ok-spa watches for this in the capture layer: when the same backend delivers 3 near-black frames in a row it switches to the next capture backend in your connection settings (at most 2 switches) and logs a `switched to ...` warning; if every backend stays black it logs an error saying no backend is left. The check needs a *run* of black frames, so short black fades and loading transitions do not trigger a switch. If it still fails, pick another capture method in the run bar's connection settings, or use the ChildSession child session.
+
 See [Development and Release](development.md#screen-capture-compatibility) for screen-capture backend and compatibility details.
 
 ## Administrator mode
