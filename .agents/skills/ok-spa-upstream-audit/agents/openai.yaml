@@ -1,0 +1,4 @@
+interface:
+  display_name: "OK-SPA Upstream Audit"
+  short_description: "Audit upstream repos into an evidence-based porting plan"
+  default_prompt: "Use $ok-spa-upstream-audit to compare these upstream repositories with ok-spa and return a read-only porting plan and checklist."

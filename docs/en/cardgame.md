@@ -73,6 +73,10 @@ To start completely over:
 
 Do not delete only one of the two files, or match state and character progress may become inconsistent.
 
+## Data sources and verification {#data-sources}
+
+Shop weights (`market.WEIGHTS`), lager names and growth values (`market.LAGER`), and reference description names are checked against the official configuration tables; the official values live in `src/cardgame/official_facts.json`. This data is for offline verification only: tasks do not read the resource pack or knowledge base at runtime, and card play and purchases still rely on screen recognition and the strategy code in `src/cardgame`. Official descriptions with parameters that cannot be rendered directly are kept verbatim and listed under `text_issues` in the export report instead of being guessed. See [Development and Release](development.md#game-data-kb) for offline rebuild and export commands.
+
 ## Usage notes
 
 - Rewards are skipped and travel passes are preserved by default. Whether to claim is your choice.

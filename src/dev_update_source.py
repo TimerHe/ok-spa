@@ -14,6 +14,7 @@ import os
 from ok import Logger
 
 from src.pyappify_contract import EXPECTED_PYAPPIFY_VERSION, dev_update_source_contract_issues
+from src.update_versions import mirrorchyan_channel
 
 logger = Logger.get_logger(__name__)
 
@@ -132,7 +133,7 @@ def check_mirrorchyan_cdk(cdk, rid=None, timeout=10):
     }
 
 
-def _mirrorchyan_version_list(number_versions=10, timeout=120, exit_event=None):
+def _mirrorchyan_version_list(number_versions=10, timeout=120, exit_event=None, release_only=True):
     import pyappify
     from pyappify import package_update
 
@@ -142,9 +143,17 @@ def _mirrorchyan_version_list(number_versions=10, timeout=120, exit_event=None):
     # Match pyappify.yml: the in-app package is the Windows build without an
     # architecture lock.  Never pass the CDK here: version queries need none,
     # and a CDK query would reserve a download from the user's daily quota.
-    source = {'type': SOURCE_MIRRORCHYAN, 'rid': _rid, 'os': 'win'}
-    data = package_update._mirrorchyan_query(source, {}, current or '', '', timeout)
-    notes = {str(data['version_name']): package_update._note_lines(data.get('release_note'))}
+    # MirrorChyan answers one channel per query: the stable channel never
+    # reports test builds.  Asking for test versions merges both channels so
+    # the ordinary stable release stays visible too.
+    channels = (mirrorchyan_channel(True),) if release_only else (mirrorchyan_channel(True), mirrorchyan_channel(False))
+    notes = {}
+    for channel in channels:
+        source = {'type': SOURCE_MIRRORCHYAN, 'rid': _rid, 'os': 'win'}
+        if channel != mirrorchyan_channel(True):
+            source['channel'] = channel
+        data = package_update._mirrorchyan_query(source, {}, current or '', '', timeout)
+        notes[str(data['version_name'])] = package_update._note_lines(data.get('release_note'))
     if current and current not in notes:
         notes[current] = []
     return package_update._entries(notes, current, number_versions)
@@ -153,7 +162,7 @@ def _mirrorchyan_version_list(number_versions=10, timeout=120, exit_event=None):
 def _dev_get_version_list(number_versions=10, release_only=True, timeout=120, exit_event=None):
     if _selected_source() == SOURCE_MIRRORCHYAN:
         try:
-            return _mirrorchyan_version_list(number_versions, timeout, exit_event)
+            return _mirrorchyan_version_list(number_versions, timeout, exit_event, release_only)
         except Exception as error:
             # Like the packaged updater, keep the next configured source as a
             # fallback.  The exception text never contains the CDK: this query

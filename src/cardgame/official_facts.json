@@ -1,0 +1,3388 @@
+{
+ "schema": "ok-spa.cardgame.official-facts/1",
+ "source": {
+  "version": "版本_20261218_222436",
+  "sha256": "5a52547dbb11af12a84d6fa75af6771e4d59c299175df330f256e9a071cf65c4"
+ },
+ "constants": {
+  "BattleMapID": "800001001001",
+  "ActionCountdown": "20",
+  "ActionCount": "1",
+  "FoilPath": "1695000011",
+  "HolographicPath": "1695000021",
+  "PolychromePath": "1695000031",
+  "NegativePath": "1695000041",
+  "StoneCardPath": "1694000081",
+  "PokerPath": "/Game/UI/Common/Atlas/Icon/Balatro/Poker/",
+  "HeartName": "T_Poker_Rose_",
+  "ClubName": "T_Poker_Feather_",
+  "DiamondName": "T_Poker_Snowflake_",
+  "SpadeName": "T_Poker_Moon_",
+  "HotScore": "0.8#1#1.1#1.2",
+  "EternalPath": "1696000011",
+  "Feather": "1690000162",
+  "Moon": "1690000163",
+  "Rose": "1690000164",
+  "Snowflake": "1690000165",
+  "HandRecord_LevelPath": "/Game/UI/Common/Atlas/Icon/Balatro/HandRecordLevel/",
+  "HandRecord_LevelName": "T_HandRecord_Level_",
+  "AnimeCountdown": "0",
+  "BuffBaseMaterialPath": "/Game/UI/VX/Icon/BalatroSpecial/Material/MI_Balatro_BuffCard.MI_Balatro_BuffCard",
+  "WinCardTime": "3",
+  "DefeatCardTime": "4",
+  "FoilChips": "50",
+  "HolographicMult": "10",
+  "PolychromeMult": "1.5",
+  "DealerCountdown": "10"
+ },
+ "rules": {
+  "ShopRefreshCost": "4",
+  "ShopRefreshCostAdd": "1",
+  "InitialMoney": "5",
+  "MoneyProfit": "5",
+  "LeftHandsReward": "1",
+  "InitialHands": "4",
+  "InitialDiscards": "4",
+  "HandLimit": "8",
+  "MaxJokerSlots": "5",
+  "MaxConsumableSlots": "2",
+  "RepeatedDropID": "21100008=5000",
+  "RepeatedStaminaCost": "5",
+  "GlassCardBreakChance": "25",
+  "FoilChips": "50",
+  "HolographicMult": "10",
+  "PolychromeMult": "1.5",
+  "NegativeSlot": "1",
+  "BattlePassId": "1002",
+  "AddGoldMax": "500",
+  "MoneyPointMax": "5",
+  "MaxNegative": "5"
+ },
+ "decks": [
+  {
+   "deck_id": 101,
+   "cards": [
+    [
+     2,
+     1
+    ],
+    [
+     2,
+     13
+    ],
+    [
+     1,
+     13
+    ],
+    [
+     2,
+     12
+    ],
+    [
+     2,
+     11
+    ],
+    [
+     2,
+     10
+    ],
+    [
+     2,
+     9
+    ],
+    [
+     2,
+     8
+    ],
+    [
+     2,
+     7
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     4
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     2,
+     2
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     1,
+     12
+    ],
+    [
+     1,
+     11
+    ],
+    [
+     1,
+     10
+    ],
+    [
+     1,
+     9
+    ],
+    [
+     1,
+     8
+    ],
+    [
+     1,
+     7
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     1,
+     5
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     1
+    ],
+    [
+     3,
+     13
+    ],
+    [
+     3,
+     12
+    ],
+    [
+     3,
+     11
+    ],
+    [
+     3,
+     10
+    ],
+    [
+     3,
+     9
+    ],
+    [
+     3,
+     8
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     3,
+     6
+    ],
+    [
+     3,
+     5
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     2
+    ],
+    [
+     4,
+     1
+    ],
+    [
+     4,
+     13
+    ],
+    [
+     4,
+     12
+    ],
+    [
+     4,
+     11
+    ],
+    [
+     4,
+     10
+    ],
+    [
+     4,
+     9
+    ],
+    [
+     4,
+     8
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     4,
+     6
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     4,
+     4
+    ],
+    [
+     4,
+     3
+    ],
+    [
+     4,
+     2
+    ]
+   ]
+  },
+  {
+   "deck_id": 102,
+   "cards": [
+    [
+     1,
+     1
+    ],
+    [
+     2,
+     13
+    ],
+    [
+     2,
+     12
+    ],
+    [
+     1,
+     11
+    ],
+    [
+     3,
+     10
+    ],
+    [
+     2,
+     9
+    ],
+    [
+     3,
+     8
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     4,
+     6
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     4,
+     4
+    ],
+    [
+     4,
+     3
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ],
+    [
+     4,
+     2
+    ]
+   ]
+  },
+  {
+   "deck_id": 103,
+   "cards": [
+    [
+     2,
+     1
+    ],
+    [
+     2,
+     13
+    ],
+    [
+     2,
+     12
+    ],
+    [
+     3,
+     11
+    ],
+    [
+     3,
+     10
+    ],
+    [
+     3,
+     9
+    ],
+    [
+     4,
+     8
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     2,
+     11
+    ],
+    [
+     2,
+     10
+    ],
+    [
+     2,
+     9
+    ],
+    [
+     2,
+     8
+    ],
+    [
+     2,
+     7
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     4
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     2,
+     2
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     1,
+     12
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     6
+    ]
+   ]
+  },
+  {
+   "deck_id": 104,
+   "cards": [
+    [
+     1,
+     1
+    ],
+    [
+     2,
+     1
+    ],
+    [
+     1,
+     13
+    ],
+    [
+     2,
+     13
+    ],
+    [
+     1,
+     10
+    ],
+    [
+     2,
+     9
+    ],
+    [
+     1,
+     8
+    ],
+    [
+     2,
+     7
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     2,
+     6
+    ]
+   ]
+  },
+  {
+   "deck_id": 105,
+   "cards": [
+    [
+     2,
+     1
+    ],
+    [
+     1,
+     1
+    ],
+    [
+     2,
+     13
+    ],
+    [
+     1,
+     13
+    ],
+    [
+     2,
+     12
+    ],
+    [
+     2,
+     11
+    ],
+    [
+     1,
+     10
+    ],
+    [
+     1,
+     9
+    ],
+    [
+     2,
+     10
+    ],
+    [
+     2,
+     9
+    ],
+    [
+     2,
+     8
+    ],
+    [
+     2,
+     7
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     2,
+     4
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     2,
+     2
+    ],
+    [
+     1,
+     12
+    ],
+    [
+     1,
+     11
+    ],
+    [
+     1,
+     8
+    ],
+    [
+     1,
+     7
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     1,
+     5
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     1
+    ],
+    [
+     3,
+     13
+    ],
+    [
+     3,
+     12
+    ],
+    [
+     3,
+     11
+    ],
+    [
+     3,
+     10
+    ],
+    [
+     3,
+     9
+    ],
+    [
+     3,
+     8
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     3,
+     6
+    ],
+    [
+     3,
+     5
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     2
+    ],
+    [
+     4,
+     1
+    ],
+    [
+     4,
+     13
+    ],
+    [
+     4,
+     12
+    ],
+    [
+     4,
+     11
+    ],
+    [
+     4,
+     10
+    ],
+    [
+     4,
+     9
+    ],
+    [
+     4,
+     8
+    ],
+    [
+     4,
+     7
+    ],
+    [
+     4,
+     6
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     4,
+     4
+    ],
+    [
+     4,
+     3
+    ],
+    [
+     4,
+     2
+    ]
+   ]
+  }
+ ],
+ "editions": [
+  "Foil",
+  "Holographic",
+  "Negative",
+  "Polychrome"
+ ],
+ "hands": [
+  {
+   "name": "族中秘闻",
+   "type": 4,
+   "min_cards": 5,
+   "base_chips": 100,
+   "base_mult": 10,
+   "growth_chips": 40,
+   "growth_mult": 5
+  },
+  {
+   "name": "四家族",
+   "type": 5,
+   "min_cards": 4,
+   "base_chips": 80,
+   "base_mult": 8,
+   "growth_chips": 40,
+   "growth_mult": 4
+  },
+  {
+   "name": "三二互证",
+   "type": 6,
+   "min_cards": 5,
+   "base_chips": 60,
+   "base_mult": 6,
+   "growth_chips": 25,
+   "growth_mult": 3
+  },
+  {
+   "name": "同族",
+   "type": 7,
+   "min_cards": 5,
+   "base_chips": 50,
+   "base_mult": 6,
+   "growth_chips": 15,
+   "growth_mult": 3
+  },
+  {
+   "name": "连环",
+   "type": 8,
+   "min_cards": 5,
+   "base_chips": 40,
+   "base_mult": 4,
+   "growth_chips": 30,
+   "growth_mult": 3
+  },
+  {
+   "name": "三方",
+   "type": 9,
+   "min_cards": 3,
+   "base_chips": 40,
+   "base_mult": 3,
+   "growth_chips": 20,
+   "growth_mult": 2
+  },
+  {
+   "name": "双发",
+   "type": 10,
+   "min_cards": 4,
+   "base_chips": 40,
+   "base_mult": 2,
+   "growth_chips": 20,
+   "growth_mult": 2
+  },
+  {
+   "name": "成对",
+   "type": 11,
+   "min_cards": 2,
+   "base_chips": 30,
+   "base_mult": 2,
+   "growth_chips": 15,
+   "growth_mult": 2
+  },
+  {
+   "name": "散证",
+   "type": 12,
+   "min_cards": 1,
+   "base_chips": 10,
+   "base_mult": 1,
+   "growth_chips": 10,
+   "growth_mult": 2
+  }
+ ],
+ "buffs": [
+  {
+   "id": 1,
+   "name": "劫夺",
+   "type": 2,
+   "params": [
+    "30"
+   ]
+  },
+  {
+   "id": 2,
+   "name": "重啸",
+   "type": 1,
+   "params": [
+    "4"
+   ]
+  },
+  {
+   "id": 3,
+   "name": "形变",
+   "type": 3,
+   "params": []
+  },
+  {
+   "id": 4,
+   "name": "献身",
+   "type": 4,
+   "params": [
+    "2",
+    "25"
+   ]
+  },
+  {
+   "id": 5,
+   "name": "蛰伏",
+   "type": 5,
+   "params": [
+    "1.5"
+   ]
+  },
+  {
+   "id": 6,
+   "name": "挟持",
+   "type": 6,
+   "params": [
+    "3"
+   ]
+  },
+  {
+   "id": 7,
+   "name": "契机",
+   "type": 7,
+   "params": [
+    "2000=20",
+    "700=20"
+   ]
+  },
+  {
+   "id": 8,
+   "name": "混沌",
+   "type": 8,
+   "params": [
+    "50"
+   ]
+  }
+ ],
+ "jokers": [
+  {
+   "id": 1,
+   "name": "霜雪之冠",
+   "type": 1,
+   "quality": 1,
+   "buy_prices": [
+    5,
+    7,
+    8,
+    10,
+    10
+   ],
+   "sell_prices": [
+    2,
+    3,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "3"
+   ]
+  },
+  {
+   "id": 2,
+   "name": "血蔷之冠",
+   "type": 2,
+   "quality": 1,
+   "buy_prices": [
+    5,
+    7,
+    8,
+    10,
+    10
+   ],
+   "sell_prices": [
+    2,
+    3,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "3"
+   ]
+  },
+  {
+   "id": 3,
+   "name": "金月之冠",
+   "type": 3,
+   "quality": 1,
+   "buy_prices": [
+    5,
+    7,
+    8,
+    10,
+    10
+   ],
+   "sell_prices": [
+    2,
+    3,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "3"
+   ]
+  },
+  {
+   "id": 4,
+   "name": "长风之冠",
+   "type": 4,
+   "quality": 1,
+   "buy_prices": [
+    5,
+    7,
+    8,
+    10,
+    10
+   ],
+   "sell_prices": [
+    2,
+    3,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "3"
+   ]
+  },
+  {
+   "id": 5,
+   "name": "双子之冠",
+   "type": 5,
+   "quality": 1,
+   "buy_prices": [
+    3,
+    5,
+    6,
+    8,
+    8
+   ],
+   "sell_prices": [
+    1,
+    2,
+    3,
+    4,
+    4
+   ],
+   "params": [
+    "8"
+   ]
+  },
+  {
+   "id": 6,
+   "name": "众者之冠",
+   "type": 6,
+   "quality": 1,
+   "buy_prices": [
+    4,
+    6,
+    7,
+    9,
+    9
+   ],
+   "sell_prices": [
+    2,
+    3,
+    3,
+    4,
+    4
+   ],
+   "params": [
+    "12"
+   ]
+  },
+  {
+   "id": 7,
+   "name": "镜中之冠",
+   "type": 7,
+   "quality": 1,
+   "buy_prices": [
+    5,
+    7,
+    8,
+    10,
+    10
+   ],
+   "sell_prices": [
+    2,
+    3,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "10"
+   ]
+  },
+  {
+   "id": 8,
+   "name": "流淌之冠",
+   "type": 8,
+   "quality": 1,
+   "buy_prices": [
+    4,
+    6,
+    7,
+    9,
+    9
+   ],
+   "sell_prices": [
+    2,
+    3,
+    3,
+    4,
+    4
+   ],
+   "params": [
+    "12"
+   ]
+  },
+  {
+   "id": 9,
+   "name": "同乐之冠",
+   "type": 9,
+   "quality": 1,
+   "buy_prices": [
+    4,
+    6,
+    7,
+    9,
+    9
+   ],
+   "sell_prices": [
+    2,
+    3,
+    3,
+    4,
+    4
+   ],
+   "params": [
+    "10"
+   ]
+  },
+  {
+   "id": 10,
+   "name": "孪生之冠",
+   "type": 10,
+   "quality": 1,
+   "buy_prices": [
+    3,
+    5,
+    6,
+    8,
+    8
+   ],
+   "sell_prices": [
+    1,
+    2,
+    3,
+    4,
+    4
+   ],
+   "params": [
+    "50"
+   ]
+  },
+  {
+   "id": 11,
+   "name": "三位之冠",
+   "type": 11,
+   "quality": 1,
+   "buy_prices": [
+    4,
+    6,
+    7,
+    9,
+    9
+   ],
+   "sell_prices": [
+    2,
+    3,
+    3,
+    4,
+    4
+   ],
+   "params": [
+    "80"
+   ]
+  },
+  {
+   "id": 12,
+   "name": "默契之冠",
+   "type": 12,
+   "quality": 1,
+   "buy_prices": [
+    4,
+    6,
+    7,
+    9,
+    9
+   ],
+   "sell_prices": [
+    2,
+    3,
+    3,
+    4,
+    4
+   ],
+   "params": [
+    "60"
+   ]
+  },
+  {
+   "id": 13,
+   "name": "承继之冠",
+   "type": 13,
+   "quality": 1,
+   "buy_prices": [
+    4,
+    6,
+    7,
+    9,
+    9
+   ],
+   "sell_prices": [
+    2,
+    3,
+    3,
+    4,
+    4
+   ],
+   "params": [
+    "60"
+   ]
+  },
+  {
+   "id": 14,
+   "name": "血亲之冠",
+   "type": 14,
+   "quality": 1,
+   "buy_prices": [
+    4,
+    6,
+    7,
+    9,
+    9
+   ],
+   "sell_prices": [
+    2,
+    3,
+    3,
+    4,
+    4
+   ],
+   "params": [
+    "60"
+   ]
+  },
+  {
+   "id": 15,
+   "name": "辐射",
+   "type": 15,
+   "quality": 1,
+   "buy_prices": [
+    3,
+    5,
+    6,
+    8,
+    8
+   ],
+   "sell_prices": [
+    1,
+    2,
+    3,
+    4,
+    4
+   ],
+   "params": []
+  },
+  {
+   "id": 16,
+   "name": "火漆收藏家",
+   "type": 50,
+   "quality": 2,
+   "buy_prices": [
+    6,
+    8,
+    9,
+    11,
+    11
+   ],
+   "sell_prices": [
+    3,
+    4,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "3"
+   ]
+  },
+  {
+   "id": 17,
+   "name": "白银生长",
+   "type": 17,
+   "quality": 1,
+   "buy_prices": [
+    6,
+    8,
+    9,
+    11,
+    11
+   ],
+   "sell_prices": [
+    3,
+    4,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "4"
+   ]
+  },
+  {
+   "id": 18,
+   "name": "宽容",
+   "type": 18,
+   "quality": 2,
+   "buy_prices": [
+    7,
+    9,
+    10,
+    12,
+    12
+   ],
+   "sell_prices": [
+    3,
+    4,
+    5,
+    6,
+    6
+   ],
+   "params": []
+  },
+  {
+   "id": 19,
+   "name": "亲与爱",
+   "type": 19,
+   "quality": 3,
+   "buy_prices": [
+    8,
+    10,
+    11,
+    13,
+    13
+   ],
+   "sell_prices": [
+    4,
+    5,
+    5,
+    6,
+    6
+   ],
+   "params": [
+    "7"
+   ]
+  },
+  {
+   "id": 20,
+   "name": "同盟",
+   "type": 20,
+   "quality": 2,
+   "buy_prices": [
+    7,
+    9,
+    10,
+    12,
+    12
+   ],
+   "sell_prices": [
+    3,
+    4,
+    5,
+    6,
+    6
+   ],
+   "params": []
+  },
+  {
+   "id": 21,
+   "name": "交易",
+   "type": 21,
+   "quality": 2,
+   "buy_prices": [
+    7,
+    9,
+    10,
+    12,
+    12
+   ],
+   "sell_prices": [
+    3,
+    4,
+    5,
+    6,
+    6
+   ],
+   "params": [
+    "1",
+    "3"
+   ]
+  },
+  {
+   "id": 22,
+   "name": "背叛者",
+   "type": 51,
+   "quality": 2,
+   "buy_prices": [
+    6,
+    8,
+    9,
+    11,
+    11
+   ],
+   "sell_prices": [
+    3,
+    4,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "1",
+    "5",
+    "0"
+   ]
+  },
+  {
+   "id": 23,
+   "name": "苦修",
+   "type": 52,
+   "quality": 4,
+   "buy_prices": [
+    8,
+    10,
+    11,
+    13,
+    13
+   ],
+   "sell_prices": [
+    4,
+    5,
+    5,
+    6,
+    6
+   ],
+   "params": [
+    "3",
+    "0.3",
+    "1"
+   ]
+  },
+  {
+   "id": 24,
+   "name": "节俭",
+   "type": 24,
+   "quality": 1,
+   "buy_prices": [
+    5,
+    7,
+    8,
+    10,
+    10
+   ],
+   "sell_prices": [
+    2,
+    3,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "25"
+   ]
+  },
+  {
+   "id": 25,
+   "name": "平民史观",
+   "type": 53,
+   "quality": 1,
+   "buy_prices": [
+    5,
+    7,
+    8,
+    10,
+    10
+   ],
+   "sell_prices": [
+    2,
+    3,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "2",
+    "5"
+   ]
+  },
+  {
+   "id": 26,
+   "name": "奇数至上",
+   "type": 27,
+   "quality": 2,
+   "buy_prices": [
+    8,
+    10,
+    11,
+    13,
+    13
+   ],
+   "sell_prices": [
+    4,
+    5,
+    5,
+    6,
+    6
+   ],
+   "params": [
+    "A",
+    "9",
+    "7",
+    "5",
+    "3"
+   ]
+  },
+  {
+   "id": 27,
+   "name": "偶数至上",
+   "type": 27,
+   "quality": 2,
+   "buy_prices": [
+    6,
+    8,
+    9,
+    11,
+    11
+   ],
+   "sell_prices": [
+    3,
+    4,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "10",
+    "8",
+    "6",
+    "4",
+    "2"
+   ]
+  },
+  {
+   "id": 28,
+   "name": "节律之冠",
+   "type": 28,
+   "quality": 1,
+   "buy_prices": [
+    5,
+    7,
+    8,
+    10,
+    10
+   ],
+   "sell_prices": [
+    2,
+    3,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "8"
+   ]
+  },
+  {
+   "id": 29,
+   "name": "跳跃",
+   "type": 29,
+   "quality": 2,
+   "buy_prices": [
+    7,
+    9,
+    10,
+    12,
+    12
+   ],
+   "sell_prices": [
+    3,
+    4,
+    5,
+    6,
+    6
+   ],
+   "params": []
+  },
+  {
+   "id": 30,
+   "name": "顺与从",
+   "type": 30,
+   "quality": 3,
+   "buy_prices": [
+    8,
+    10,
+    11,
+    13,
+    13
+   ],
+   "sell_prices": [
+    4,
+    5,
+    5,
+    6,
+    6
+   ],
+   "params": [
+    "8"
+   ]
+  },
+  {
+   "id": 31,
+   "name": "群像",
+   "type": 31,
+   "quality": 3,
+   "buy_prices": [
+    5,
+    7,
+    8,
+    10,
+    10
+   ],
+   "sell_prices": [
+    2,
+    3,
+    4,
+    5,
+    5
+   ],
+   "params": []
+  },
+  {
+   "id": 32,
+   "name": "上流阶层",
+   "type": 32,
+   "quality": 1,
+   "buy_prices": [
+    4,
+    6,
+    7,
+    9,
+    9
+   ],
+   "sell_prices": [
+    2,
+    3,
+    3,
+    4,
+    4
+   ],
+   "params": [
+    "30"
+   ]
+  },
+  {
+   "id": 33,
+   "name": "首秀",
+   "type": 54,
+   "quality": 1,
+   "buy_prices": [
+    5,
+    7,
+    8,
+    10,
+    10
+   ],
+   "sell_prices": [
+    2,
+    3,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "6"
+   ]
+  },
+  {
+   "id": 34,
+   "name": "安可",
+   "type": 34,
+   "quality": 3,
+   "buy_prices": [
+    6,
+    8,
+    9,
+    11,
+    11
+   ],
+   "sell_prices": [
+    3,
+    4,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "1"
+   ]
+  },
+  {
+   "id": 35,
+   "name": "加冕",
+   "type": 35,
+   "quality": 4,
+   "buy_prices": [
+    8,
+    10,
+    11,
+    13,
+    13
+   ],
+   "sell_prices": [
+    4,
+    5,
+    5,
+    6,
+    6
+   ],
+   "params": [
+    "K",
+    "Q"
+   ]
+  },
+  {
+   "id": 36,
+   "name": "穷途之冠",
+   "type": 55,
+   "quality": 1,
+   "buy_prices": [
+    5,
+    7,
+    8,
+    10,
+    10
+   ],
+   "sell_prices": [
+    2,
+    3,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "2",
+    "15"
+   ]
+  },
+  {
+   "id": 37,
+   "name": "混沌之冠",
+   "type": 37,
+   "quality": 2,
+   "buy_prices": [
+    6,
+    8,
+    9,
+    11,
+    11
+   ],
+   "sell_prices": [
+    3,
+    4,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "8"
+   ]
+  },
+  {
+   "id": 38,
+   "name": "博爱",
+   "type": 38,
+   "quality": 2,
+   "buy_prices": [
+    7,
+    9,
+    10,
+    12,
+    12
+   ],
+   "sell_prices": [
+    3,
+    4,
+    5,
+    6,
+    6
+   ],
+   "params": [
+    "1"
+   ]
+  },
+  {
+   "id": 39,
+   "name": "混沌召唤",
+   "type": 39,
+   "quality": 2,
+   "buy_prices": [
+    6,
+    8,
+    9,
+    11,
+    11
+   ],
+   "sell_prices": [
+    3,
+    4,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "1"
+   ]
+  },
+  {
+   "id": 40,
+   "name": "同谋",
+   "type": 40,
+   "quality": 1,
+   "buy_prices": [
+    4,
+    6,
+    7,
+    9,
+    9
+   ],
+   "sell_prices": [
+    2,
+    3,
+    3,
+    4,
+    4
+   ],
+   "params": [
+    "3",
+    "0"
+   ]
+  },
+  {
+   "id": 41,
+   "name": "幸运之冠",
+   "type": 41,
+   "quality": 2,
+   "buy_prices": [
+    5,
+    7,
+    8,
+    10,
+    10
+   ],
+   "sell_prices": [
+    2,
+    3,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "2500"
+   ]
+  },
+  {
+   "id": 42,
+   "name": "最后一战",
+   "type": 42,
+   "quality": 2,
+   "buy_prices": [
+    6,
+    8,
+    9,
+    11,
+    11
+   ],
+   "sell_prices": [
+    3,
+    4,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "3"
+   ]
+  },
+  {
+   "id": 43,
+   "name": "职业酒客",
+   "type": 43,
+   "quality": 2,
+   "buy_prices": [
+    6,
+    8,
+    9,
+    11,
+    11
+   ],
+   "sell_prices": [
+    3,
+    4,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "1",
+    "0"
+   ]
+  },
+  {
+   "id": 44,
+   "name": "蛰伏者",
+   "type": 44,
+   "quality": 2,
+   "buy_prices": [
+    7,
+    9,
+    10,
+    12,
+    12
+   ],
+   "sell_prices": [
+    3,
+    4,
+    5,
+    6,
+    6
+   ],
+   "params": [
+    "2",
+    "0.15"
+   ]
+  },
+  {
+   "id": 45,
+   "name": "偶合之冠",
+   "type": 45,
+   "quality": 1,
+   "buy_prices": [
+    4,
+    6,
+    7,
+    9,
+    9
+   ],
+   "sell_prices": [
+    2,
+    3,
+    3,
+    4,
+    4
+   ],
+   "params": [
+    "4"
+   ]
+  },
+  {
+   "id": 46,
+   "name": "奇巧之冠",
+   "type": 46,
+   "quality": 1,
+   "buy_prices": [
+    4,
+    6,
+    7,
+    9,
+    9
+   ],
+   "sell_prices": [
+    2,
+    3,
+    3,
+    4,
+    4
+   ],
+   "params": [
+    "A",
+    "9",
+    "7",
+    "5",
+    "3"
+   ]
+  },
+  {
+   "id": 47,
+   "name": "吞噬之冠",
+   "type": 47,
+   "quality": 2,
+   "buy_prices": [
+    7,
+    9,
+    10,
+    12,
+    12
+   ],
+   "sell_prices": [
+    3,
+    4,
+    5,
+    6,
+    6
+   ],
+   "params": [
+    "1",
+    "0.1",
+    "1"
+   ]
+  },
+  {
+   "id": 48,
+   "name": "特权",
+   "type": 48,
+   "quality": 1,
+   "buy_prices": [
+    4,
+    6,
+    7,
+    9,
+    9
+   ],
+   "sell_prices": [
+    2,
+    3,
+    3,
+    4,
+    4
+   ],
+   "params": [
+    "1"
+   ]
+  },
+  {
+   "id": 49,
+   "name": "挑剔",
+   "type": 49,
+   "quality": 1,
+   "buy_prices": [
+    4,
+    6,
+    7,
+    9,
+    9
+   ],
+   "sell_prices": [
+    2,
+    3,
+    3,
+    4,
+    4
+   ],
+   "params": [
+    "1"
+   ]
+  },
+  {
+   "id": 50,
+   "name": "衔尾之冠",
+   "type": 56,
+   "quality": 1,
+   "buy_prices": [
+    4,
+    6,
+    7,
+    9,
+    9
+   ],
+   "sell_prices": [
+    2,
+    3,
+    3,
+    4,
+    4
+   ],
+   "params": [
+    "2",
+    "1"
+   ]
+  },
+  {
+   "id": 51,
+   "name": "公信之冠",
+   "type": 61,
+   "quality": 2,
+   "buy_prices": [
+    6,
+    8,
+    9,
+    11,
+    11
+   ],
+   "sell_prices": [
+    3,
+    4,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "2"
+   ]
+  },
+  {
+   "id": 52,
+   "name": "偏爱之冠",
+   "type": 62,
+   "quality": 2,
+   "buy_prices": [
+    7,
+    9,
+    10,
+    12,
+    12
+   ],
+   "sell_prices": [
+    3,
+    4,
+    5,
+    6,
+    6
+   ],
+   "params": [
+    "4",
+    "10",
+    "10"
+   ]
+  },
+  {
+   "id": 53,
+   "name": "初衷之冠",
+   "type": 63,
+   "quality": 2,
+   "buy_prices": [
+    4,
+    6,
+    7,
+    9,
+    9
+   ],
+   "sell_prices": [
+    2,
+    3,
+    3,
+    4,
+    4
+   ],
+   "params": [
+    "12",
+    "7"
+   ]
+  },
+  {
+   "id": 54,
+   "name": "双射之冠",
+   "type": 65,
+   "quality": 1,
+   "buy_prices": [
+    5,
+    7,
+    8,
+    10,
+    10
+   ],
+   "sell_prices": [
+    2,
+    3,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "11"
+   ]
+  },
+  {
+   "id": 55,
+   "name": "两面派",
+   "type": 66,
+   "quality": 1,
+   "buy_prices": [
+    5,
+    7,
+    8,
+    10,
+    10
+   ],
+   "sell_prices": [
+    2,
+    3,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "1",
+    "0.1",
+    "1",
+    "3"
+   ]
+  },
+  {
+   "id": 56,
+   "name": "孤行之冠",
+   "type": 68,
+   "quality": 3,
+   "buy_prices": [
+    8,
+    10,
+    11,
+    13,
+    13
+   ],
+   "sell_prices": [
+    4,
+    5,
+    5,
+    6,
+    6
+   ],
+   "params": [
+    "1",
+    "4",
+    "5"
+   ]
+  },
+  {
+   "id": 57,
+   "name": "独角之冠",
+   "type": 69,
+   "quality": 3,
+   "buy_prices": [
+    8,
+    10,
+    11,
+    13,
+    13
+   ],
+   "sell_prices": [
+    4,
+    5,
+    5,
+    6,
+    6
+   ],
+   "params": [
+    "12"
+   ]
+  },
+  {
+   "id": 58,
+   "name": "好事之徒",
+   "type": 71,
+   "quality": 4,
+   "buy_prices": [
+    8,
+    10,
+    11,
+    13,
+    13
+   ],
+   "sell_prices": [
+    4,
+    5,
+    5,
+    6,
+    6
+   ],
+   "params": [
+    "1",
+    "20",
+    "20",
+    "0.1",
+    "1"
+   ]
+  },
+  {
+   "id": 59,
+   "name": "高等教育",
+   "type": 72,
+   "quality": 2,
+   "buy_prices": [
+    5,
+    7,
+    8,
+    10,
+    10
+   ],
+   "sell_prices": [
+    2,
+    3,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "1",
+    "15"
+   ]
+  },
+  {
+   "id": 60,
+   "name": "互斥集",
+   "type": 73,
+   "quality": 1,
+   "buy_prices": [
+    3,
+    5,
+    6,
+    8,
+    8
+   ],
+   "sell_prices": [
+    1,
+    2,
+    3,
+    4,
+    4
+   ],
+   "params": [
+    "60"
+   ]
+  },
+  {
+   "id": 61,
+   "name": "笼络",
+   "type": 74,
+   "quality": 1,
+   "buy_prices": [
+    5,
+    7,
+    8,
+    10,
+    10
+   ],
+   "sell_prices": [
+    2,
+    3,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "3",
+    "50",
+    "50"
+   ]
+  },
+  {
+   "id": 62,
+   "name": "饱和集",
+   "type": 75,
+   "quality": 1,
+   "buy_prices": [
+    5,
+    7,
+    8,
+    10,
+    10
+   ],
+   "sell_prices": [
+    2,
+    3,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "5",
+    "4",
+    "0"
+   ]
+  },
+  {
+   "id": 63,
+   "name": "二进之冠",
+   "type": 76,
+   "quality": 1,
+   "buy_prices": [
+    4,
+    6,
+    7,
+    9,
+    9
+   ],
+   "sell_prices": [
+    2,
+    3,
+    3,
+    4,
+    4
+   ],
+   "params": [
+    "2",
+    "15"
+   ]
+  },
+  {
+   "id": 64,
+   "name": "弃子之冠",
+   "type": 77,
+   "quality": 1,
+   "buy_prices": [
+    3,
+    5,
+    6,
+    8,
+    8
+   ],
+   "sell_prices": [
+    1,
+    2,
+    3,
+    4,
+    4
+   ],
+   "params": [
+    "20"
+   ]
+  },
+  {
+   "id": 65,
+   "name": "强盗",
+   "type": 78,
+   "quality": 2,
+   "buy_prices": [
+    6,
+    8,
+    9,
+    11,
+    11
+   ],
+   "sell_prices": [
+    3,
+    4,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "20",
+    "0"
+   ]
+  },
+  {
+   "id": 66,
+   "name": "奸细",
+   "type": 79,
+   "quality": 4,
+   "buy_prices": [
+    8,
+    10,
+    11,
+    13,
+    13
+   ],
+   "sell_prices": [
+    4,
+    5,
+    5,
+    6,
+    6
+   ],
+   "params": [
+    "0.3",
+    "1"
+   ]
+  },
+  {
+   "id": 67,
+   "name": "刺客",
+   "type": 80,
+   "quality": 2,
+   "buy_prices": [
+    6,
+    8,
+    9,
+    11,
+    11
+   ],
+   "sell_prices": [
+    3,
+    4,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "10"
+   ]
+  },
+  {
+   "id": 68,
+   "name": "投机者",
+   "type": 81,
+   "quality": 2,
+   "buy_prices": [
+    6,
+    8,
+    9,
+    11,
+    11
+   ],
+   "sell_prices": [
+    3,
+    4,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "0.2",
+    "1"
+   ]
+  },
+  {
+   "id": 69,
+   "name": "全成就者",
+   "type": 82,
+   "quality": 3,
+   "buy_prices": [
+    8,
+    10,
+    11,
+    13,
+    13
+   ],
+   "sell_prices": [
+    4,
+    5,
+    5,
+    6,
+    6
+   ],
+   "params": [
+    "0.3"
+   ]
+  },
+  {
+   "id": 70,
+   "name": "守财奴",
+   "type": 83,
+   "quality": 2,
+   "buy_prices": [
+    6,
+    8,
+    9,
+    11,
+    11
+   ],
+   "sell_prices": [
+    3,
+    4,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "2",
+    "1"
+   ]
+  },
+  {
+   "id": 71,
+   "name": "稳定结构",
+   "type": 84,
+   "quality": 2,
+   "buy_prices": [
+    6,
+    8,
+    9,
+    11,
+    11
+   ],
+   "sell_prices": [
+    3,
+    4,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "2",
+    "10",
+    "0"
+   ]
+  },
+  {
+   "id": 72,
+   "name": "储君之冠",
+   "type": 85,
+   "quality": 1,
+   "buy_prices": [
+    5,
+    7,
+    8,
+    10,
+    10
+   ],
+   "sell_prices": [
+    2,
+    3,
+    4,
+    5,
+    5
+   ],
+   "params": [
+    "3",
+    "2"
+   ]
+  }
+ ],
+ "tarots": [
+  {
+   "id": 1,
+   "name": "赋权",
+   "type": 1,
+   "quality": 3,
+   "buy_price": 3,
+   "sell_price": 1,
+   "use_count": 2,
+   "params": []
+  },
+  {
+   "id": 2,
+   "name": "升格",
+   "type": 2,
+   "quality": 3,
+   "buy_price": 3,
+   "sell_price": 1,
+   "use_count": 2,
+   "params": []
+  },
+  {
+   "id": 3,
+   "name": "炼金",
+   "type": 3,
+   "quality": 3,
+   "buy_price": 3,
+   "sell_price": 1,
+   "use_count": 1,
+   "params": []
+  },
+  {
+   "id": 4,
+   "name": "溢流",
+   "type": 4,
+   "quality": 3,
+   "buy_price": 4,
+   "sell_price": 3,
+   "use_count": null,
+   "params": []
+  },
+  {
+   "id": 5,
+   "name": "结晶",
+   "type": 5,
+   "quality": 3,
+   "buy_price": 2,
+   "sell_price": 1,
+   "use_count": 3,
+   "params": []
+  },
+  {
+   "id": 6,
+   "name": "振翅",
+   "type": 6,
+   "quality": 3,
+   "buy_price": 2,
+   "sell_price": 1,
+   "use_count": 3,
+   "params": []
+  },
+  {
+   "id": 7,
+   "name": "生息",
+   "type": 7,
+   "quality": 3,
+   "buy_price": 2,
+   "sell_price": 1,
+   "use_count": 3,
+   "params": []
+  },
+  {
+   "id": 8,
+   "name": "趋光",
+   "type": 8,
+   "quality": 3,
+   "buy_price": 2,
+   "sell_price": 1,
+   "use_count": 3,
+   "params": []
+  },
+  {
+   "id": 9,
+   "name": "嬗变",
+   "type": 9,
+   "quality": 3,
+   "buy_price": 3,
+   "sell_price": 1,
+   "use_count": 1,
+   "params": []
+  },
+  {
+   "id": 10,
+   "name": "熄迹",
+   "type": 10,
+   "quality": 3,
+   "buy_price": 3,
+   "sell_price": 1,
+   "use_count": 1,
+   "params": []
+  },
+  {
+   "id": 11,
+   "name": "献礼",
+   "type": 11,
+   "quality": 3,
+   "buy_price": 3,
+   "sell_price": 1,
+   "use_count": 1,
+   "params": []
+  },
+  {
+   "id": 12,
+   "name": "枷锁",
+   "type": 12,
+   "quality": 3,
+   "buy_price": 3,
+   "sell_price": 1,
+   "use_count": 1,
+   "params": []
+  },
+  {
+   "id": 13,
+   "name": "威慑",
+   "type": 14,
+   "quality": 3,
+   "buy_price": 5,
+   "sell_price": 2,
+   "use_count": 1,
+   "params": [
+    "2"
+   ]
+  },
+  {
+   "id": 14,
+   "name": "矫饰",
+   "type": 15,
+   "quality": 3,
+   "buy_price": 6,
+   "sell_price": 3,
+   "use_count": 1,
+   "params": [
+    "3"
+   ]
+  },
+  {
+   "id": 15,
+   "name": "取悦",
+   "type": 16,
+   "quality": 3,
+   "buy_price": 7,
+   "sell_price": 3,
+   "use_count": 1,
+   "params": [
+    "4"
+   ]
+  },
+  {
+   "id": 16,
+   "name": "裂变",
+   "type": 17,
+   "quality": 3,
+   "buy_price": 5,
+   "sell_price": 2,
+   "use_count": 1,
+   "params": []
+  },
+  {
+   "id": 17,
+   "name": "机遇",
+   "type": 13,
+   "quality": 3,
+   "buy_price": 3,
+   "sell_price": 1,
+   "use_count": 1,
+   "params": [
+    "7"
+   ]
+  },
+  {
+   "id": 18,
+   "name": "衰变",
+   "type": 19,
+   "quality": 3,
+   "buy_price": 3,
+   "sell_price": 1,
+   "use_count": 2,
+   "params": []
+  }
+ ],
+ "planets": [
+  {
+   "id": 1,
+   "name": "琥珀拉格",
+   "type": 1,
+   "quality": 3,
+   "buy_price": 3,
+   "sell_price": 1,
+   "target_hand_type": [
+    11
+   ],
+   "hand": "成对",
+   "growth_chips": 15,
+   "growth_mult": 2
+  },
+  {
+   "id": 2,
+   "name": "三花拉格",
+   "type": 2,
+   "quality": 3,
+   "buy_price": 3,
+   "sell_price": 1,
+   "target_hand_type": [
+    9
+   ],
+   "hand": "三方",
+   "growth_chips": 20,
+   "growth_mult": 2
+  },
+  {
+   "id": 3,
+   "name": "烟熏拉格",
+   "type": 3,
+   "quality": 3,
+   "buy_price": 3,
+   "sell_price": 1,
+   "target_hand_type": [
+    6
+   ],
+   "hand": "三二互证",
+   "growth_chips": 25,
+   "growth_mult": 3
+  },
+  {
+   "id": 4,
+   "name": "四彩拉格",
+   "type": 4,
+   "quality": 3,
+   "buy_price": 3,
+   "sell_price": 1,
+   "target_hand_type": [
+    5
+   ],
+   "hand": "四家族",
+   "growth_chips": 40,
+   "growth_mult": 4
+  },
+  {
+   "id": 5,
+   "name": "同心拉格",
+   "type": 5,
+   "quality": 3,
+   "buy_price": 3,
+   "sell_price": 1,
+   "target_hand_type": [
+    7
+   ],
+   "hand": "同族",
+   "growth_chips": 15,
+   "growth_mult": 3
+  },
+  {
+   "id": 6,
+   "name": "五月拉格",
+   "type": 6,
+   "quality": 3,
+   "buy_price": 3,
+   "sell_price": 1,
+   "target_hand_type": [
+    8
+   ],
+   "hand": "连环",
+   "growth_chips": 30,
+   "growth_mult": 3
+  },
+  {
+   "id": 7,
+   "name": "双料拉格",
+   "type": 7,
+   "quality": 3,
+   "buy_price": 3,
+   "sell_price": 1,
+   "target_hand_type": [
+    10
+   ],
+   "hand": "双发",
+   "growth_chips": 20,
+   "growth_mult": 2
+  },
+  {
+   "id": 8,
+   "name": "完美拉格",
+   "type": 8,
+   "quality": 4,
+   "buy_price": 3,
+   "sell_price": 1,
+   "target_hand_type": [
+    4
+   ],
+   "hand": "族中秘闻",
+   "growth_chips": 40,
+   "growth_mult": 5
+  },
+  {
+   "id": 9,
+   "name": "孤独拉格",
+   "type": 9,
+   "quality": 3,
+   "buy_price": 3,
+   "sell_price": 1,
+   "target_hand_type": [
+    12
+   ],
+   "hand": "散证",
+   "growth_chips": 10,
+   "growth_mult": 2
+  }
+ ],
+ "players": [
+  {
+   "character_id": 1504,
+   "name": "孤棘牌组",
+   "sort": 1
+  },
+  {
+   "character_id": 1004,
+   "name": "求知牌组",
+   "sort": 2
+  },
+  {
+   "character_id": 1006,
+   "name": "无冕牌组",
+   "sort": 3
+  },
+  {
+   "character_id": 1008,
+   "name": "逢源牌组",
+   "sort": 4
+  },
+  {
+   "character_id": 1007,
+   "name": "会饮牌组",
+   "sort": 5
+  },
+  {
+   "character_id": 1502,
+   "name": "纯心牌组",
+   "sort": 6
+  }
+ ],
+ "text_issues": [
+  {
+   "table": "c_balatropokerbufftable",
+   "id": 7,
+   "kind": "non_numeric_param",
+   "placeholder": 0
+  },
+  {
+   "table": "c_balatropokerbufftable",
+   "id": 7,
+   "kind": "non_numeric_param",
+   "placeholder": 1
+  },
+  {
+   "table": "c_balatropokerbufftable",
+   "id": 7,
+   "kind": "missing_param",
+   "placeholder": 2
+  },
+  {
+   "table": "c_balatropokerbufftable",
+   "id": 7,
+   "kind": "missing_param",
+   "placeholder": 3
+  },
+  {
+   "table": "p_balatrojokerstable",
+   "id": 16,
+   "kind": "missing_param",
+   "placeholder": 1
+  },
+  {
+   "table": "p_balatrojokerstable",
+   "id": 26,
+   "kind": "non_numeric_param",
+   "placeholder": 0
+  },
+  {
+   "table": "p_balatrojokerstable",
+   "id": 35,
+   "kind": "non_numeric_param",
+   "placeholder": 0
+  },
+  {
+   "table": "p_balatrojokerstable",
+   "id": 46,
+   "kind": "non_numeric_param",
+   "placeholder": 0
+  },
+  {
+   "table": "p_balatrotarotstable",
+   "id": 4,
+   "kind": "missing_param",
+   "placeholder": 0
+  }
+ ]
+}

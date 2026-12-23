@@ -15,9 +15,17 @@ base release, so upgrades from the old scheme work as well.  Whether a tag is
 listed for ordinary users is still decided by the unchanged
 ``is_release_version`` / GitHub prerelease flag: appended betas are always
 prereleases.
+
+The same installer also lets the packaged (in-process) updater honour the
+"check test versions" choice when MirrorChyan is the first update source.
+pyappify 1.0.30 always asks MirrorChyan for its ``stable`` channel and ignores
+``release_only=False``; the wrappers below ask the ``beta`` channel as well
+when test builds are requested, and download a prerelease target from that
+channel.  Git-setup launchers perform these queries outside this process.
 """
 from __future__ import annotations
 
+import contextvars
 import re
 
 from ok import Logger
@@ -79,6 +87,67 @@ def sort_version_tags(tag_names):
     return [name for _key, name in keyed]
 
 
+def mirrorchyan_channel(release_only: bool) -> str:
+    """Return the MirrorChyan channel a version query should use.
+
+    Ordinary checks only look at ``stable``; asking for test versions also
+    needs the ``beta`` channel because MirrorChyan keeps one channel per
+    query and never returns test builds from ``stable``.
+    """
+    return "stable" if release_only else "beta"
+
+
+_beta_listing = contextvars.ContextVar("ok_spa_beta_listing", default=False)
+_beta_target = contextvars.ContextVar("ok_spa_beta_target", default=False)
+
+_original_package_version_list = None
+_original_mirrorchyan_versions = None
+_original_mirrorchyan_query = None
+_original_package_plan = None
+
+
+def _package_version_list_with_beta(number_versions=10, release_only=True, timeout=120, exit_event=None):
+    token = _beta_listing.set(not release_only)
+    try:
+        return _original_package_version_list(
+            number_versions, release_only, timeout=timeout, exit_event=exit_event
+        )
+    finally:
+        _beta_listing.reset(token)
+
+
+def _mirrorchyan_versions_with_beta(source, package, current, app_dir, timeout):
+    notes = _original_mirrorchyan_versions(source, package, current, app_dir, timeout)
+    if not _beta_listing.get() or not isinstance(source, dict) or source.get("type") != "mirrorchyan":
+        return notes
+    # pyappify's MirrorChyan listing returns only the latest build of one
+    # channel.  Merge stable and beta so checking test versions does not hide
+    # the ordinary stable release.
+    beta_source = dict(source, channel=mirrorchyan_channel(False))
+    for version, lines in _original_mirrorchyan_versions(beta_source, package, current, app_dir, timeout).items():
+        notes.setdefault(version, lines)
+    return notes
+
+
+def _mirrorchyan_query_with_beta_target(source, package, current_version, cdk, timeout):
+    if _beta_target.get() and isinstance(source, dict) and source.get("type") == "mirrorchyan":
+        source = dict(source, channel=mirrorchyan_channel(False))
+    return _original_mirrorchyan_query(source, package, current_version, cdk, timeout)
+
+
+def _package_plan_with_beta_channel(app_dir, package, version, timeout):
+    from pyappify import versions
+    try:
+        release = bool(versions.is_release_version(version))
+    except Exception:
+        release = True
+    token = _beta_target.set(not release)
+    try:
+        return _original_package_plan(app_dir, package, version, timeout)
+    finally:
+        _beta_target.reset(token)
+
+
 _installed = False
 
 
@@ -89,7 +158,8 @@ def install_update_versions() -> bool:
     checked first; on any mismatch pyappify is left untouched and False is
     returned.
     """
-    global _installed
+    global _installed, _original_package_version_list, _original_mirrorchyan_versions
+    global _original_mirrorchyan_query, _original_package_plan
     if _installed:
         return True
     issues = update_versions_contract_issues()
@@ -113,6 +183,18 @@ def install_update_versions() -> bool:
     pyappify.is_greater_version = is_greater_version
     package_update.is_greater_version = is_greater_version
     package_update.sort_version_tags = sort_version_tags
+
+    # The packaged updater's MirrorChyan source ignores release_only in
+    # pyappify 1.0.30.  Keep its private helpers untouched on mismatch (the
+    # contract above covers every member wrapped here).
+    _original_package_version_list = package_update.get_version_list
+    _original_mirrorchyan_versions = package_update._mirrorchyan_versions
+    _original_mirrorchyan_query = package_update._mirrorchyan_query
+    _original_package_plan = package_update._package_plan
+    package_update.get_version_list = _package_version_list_with_beta
+    package_update._mirrorchyan_versions = _mirrorchyan_versions_with_beta
+    package_update._mirrorchyan_query = _mirrorchyan_query_with_beta_target
+    package_update._package_plan = _package_plan_with_beta_channel
     _installed = True
     logger.info('installed appended-beta version ordering for application updates')
     return True

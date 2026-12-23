@@ -121,6 +121,8 @@ py -3.12 -m venv .venv
 
 `tools/check.py` 会一起执行上述检查。更多说明见[开发与发布](https://yibotvt.github.io/docs/development/)和 [`AGENTS.md`](AGENTS.md)。
 
+红藤卡牌的商店权重与拉格成长可与官方资源表对照校验：`tools/game_kb` 可离线解包游戏资源包、导出卡牌知识，并把文本、脚本摘要、界面、协议与图片清单整理成可检索的本地对话知识库（`knowledge build/search`），`src/cardgame/official_facts.json` 保存校验用的官方数值，见[开发与发布](https://yibotvt.github.io/docs/development/#game-data-kb)与[全量对话知识库](https://yibotvt.github.io/docs/development/#conversation-knowledge)。
+
 ## 许可证与致谢
 
 本项目以 **GNU Affero General Public License v3.0 或更高版本** 开源，详见 [`LICENSE`](LICENSE)。

@@ -131,13 +131,31 @@ class TestDevUpdateSource(unittest.TestCase):
         self.assertEqual(entries[0]['relation'], 'current')
         self.assertEqual(entries[1]['relation'], 'older')
 
+    def test_mirror_version_query_checks_beta_channel_for_test_versions(self):
+        import pyappify
+        from pyappify import package_update
+        responses = {
+            None: {'version_name': 'v1.0.0', 'release_note': 'stable'},
+            'beta': {'version_name': 'v1.0.1beta1', 'release_note': 'test build'},
+        }
+        from src import update_versions as uv
+        with patch.object(package_update, '_mirrorchyan_query',
+                          side_effect=lambda source, *args: responses[source.get('channel')]) as query, \
+                patch.object(package_update, 'is_greater_version', uv.is_greater_version), \
+                patch.object(package_update, 'sort_version_tags', uv.sort_version_tags), \
+                patch.object(pyappify, 'app_version', 'v1.0.0'):
+            entries = dev._mirrorchyan_version_list(release_only=False)
+        self.assertEqual([call.args[0].get('channel') for call in query.call_args_list], [None, 'beta'])
+        self.assertEqual([entry['version'] for entry in entries], ['v1.0.1beta1', 'v1.0.0'])
+        self.assertEqual(entries[0]['relation'], 'newer')
+
     def test_mirror_selection_routes_listing_and_failure_falls_back(self):
         dev.set_mirrorchyan_cdk('saved-cdk')
         dev._github_version_list = Mock(return_value=['git-entry'])
         with patch.object(dev, '_mirrorchyan_version_list', return_value=['mirror-entry']) as mirror:
             self.assertEqual(dev._dev_get_version_list(number_versions=3, release_only=False, timeout=7),
                              ['mirror-entry'])
-        mirror.assert_called_once_with(3, 7, None)
+        mirror.assert_called_once_with(3, 7, None, False)
         dev._github_version_list.assert_not_called()
 
         with patch.object(dev, '_mirrorchyan_version_list', side_effect=RuntimeError('offline')):

@@ -121,6 +121,8 @@ Run tests, check localization files, and build the documentation strictly:
 
 `tools/check.py` runs these checks together. See [Development and Release](https://yibotvt.github.io/en/docs/development/) and [`AGENTS.md`](AGENTS.md) for details.
 
+The card game's shop weights and lager growth values can be checked against the official tables: `tools/game_kb` unpacks the game resource pack offline, exports card knowledge, and organizes text, script summaries, UI blueprints, protocols, and an image catalogue into a searchable local conversation knowledge base (`knowledge build/search`), while `src/cardgame/official_facts.json` stores the official values used by tests. See [Development and Release](https://yibotvt.github.io/en/docs/development/#game-data-kb) and the [full conversation knowledge base](https://yibotvt.github.io/en/docs/development/#conversation-knowledge).
+
 ## License and credits
 
 ok-spa is licensed under the **GNU Affero General Public License v3.0 or later**. See [`LICENSE`](LICENSE).

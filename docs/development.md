@@ -222,6 +222,57 @@ ok-script 3.0.31 没有公开的子会话扩展点，`src/child_session_python.p
 
 工具只读取本地图片，不抓屏、不发送输入、不运行 OCR，也不修改原图。它在输出目录（默认 `reports/screenshot-diagnosis/<文件名>/`，已被 git 忽略）生成遮挡后的预览图和 JSON 报告；退出码 `0` 表示画面可用，`2` 表示不可用或输入无法读取，报告仍会写出。默认将 `uid` 区域涂黑，预设只有 `uid`；离线诊断可重复使用 `--mask` 追加相对坐标矩形，只有确认图片不含隐私信息时才使用 `--no-mask`。不要把包含 UID、聊天或昵称的原始截图直接贴到公开 Issue。
 
+### 离线游戏数据知识库 {#game-data-kb}
+
+`tools/game_kb` 把《白银之城》官方资源包里的配置表、富文本与 Lua 脚本整理成本地只读的 SQLite 知识库，供离线核对与排查使用；它不参与任务运行，也不会修改游戏。数据默认放在 `D:\ok-spa-gamedata`（可用环境变量 `OK_SPA_GAMEDATA` 覆盖），不在版本库内。
+
+```powershell
+# 从版本资源包构建索引（版本目录已存在时加 --force 重建）
+.\.venv\Scripts\python.exe -m tools.game_kb build --zip <版本资源包.zip>
+# 导出红藤卡牌官方数据：完整文案写入版本目录，数值事实写入仓库
+.\.venv\Scripts\python.exe -m tools.game_kb export-cardgame
+```
+
+`build` 解析资源包并写入版本目录下的 `kb.sqlite`；CLI 还提供 `tables`、`table`、`text`、`search`、`script`、`widgets`、`assets` 等只读查询子命令，参数见 `-m tools.game_kb --help`。
+
+`export-cardgame` 产出两份文件：
+
+- 版本目录下的 `cardgame_knowledge.json`：把小丑、塔罗、拉格、牌型、牌面印记、角色、规则常量与初始牌组的官方数值和富文本拼成可展示知识，保留原文模板并标注无法渲染的占位符，不进入版本库。
+- 仓库内的 `src/cardgame/official_facts.json`：只含数值与名称的官方事实，供 `tests/TestGameKB.py` 校验 `market.WEIGHTS`、`market.LAGER`、`ref_desc.json` 的名称与成长数值。
+
+官方文案中有 9 处参数无法直接渲染（例如印记「契机」的概率参数带等号、塔罗「溢流」缺使用次数）；导出会把它们列入 `text_issues` 并保留原文，不猜值。这些数据仅作离线参考，任务识别与决策仍以画面和 `src/cardgame` 的策略代码为准。
+
+#### 全量对话知识库（knowledge） {#conversation-knowledge}
+
+`knowledge build` 在 `kb.sqlite` 与解包目录 `raw/` 的基础上，为对话检索整理出完整语料，写到版本目录下的 `knowledge/`（同样不进入版本库）：`chunks.jsonl`（每行一个分块：id、category、subcategory、title、source、content、meta）、`index.sqlite`（SQLite FTS5 索引，只读查询）、`docs/`（分类 Markdown 文档）、`disasm/`（每个脚本模块的完整反汇编文本），以及 `manifest.json` 与 `README.md`。构建过程只读原始包、`raw/` 和 `kb.sqlite`，不复制图片与脚本二进制进知识库。
+
+```powershell
+# 生成/重建全量知识库（默认读 <版本目录>/kb.sqlite 与 raw/，写 <版本目录>/knowledge/）
+.\.venv\Scripts\python.exe -m tools.game_kb knowledge build
+# 中文按二元组、英文按单词与驼峰切分查 FTS5；默认 OR，--all 为 AND
+.\.venv\Scripts\python.exe -m tools.game_kb knowledge search "守财奴" --limit 5
+.\.venv\Scripts\python.exe -m tools.game_kb knowledge search "可用次数" --category script
+.\.venv\Scripts\python.exe -m tools.game_kb knowledge search "重啸" --category text --json
+# 单字或 FTS 无命中时自动回退子串匹配；--substring 可强制子串
+.\.venv\Scripts\python.exe -m tools.game_kb knowledge search "奴"
+.\.venv\Scripts\python.exe -m tools.game_kb knowledge get text/c_zh/1211403002
+.\.venv\Scripts\python.exe -m tools.game_kb knowledge outline
+.\.venv\Scripts\python.exe -m tools.game_kb knowledge stats
+```
+
+分块类别：
+
+- `cardgame`：上一节的卡牌知识，每个小丑/塔罗/拉格/牌型/印记/角色/牌组/常量/规则/镀闪/文本问题各一块，17 张配置表各一块总览，7 张非核心表逐行成块。
+- `text`：四张中文文本表逐行成块（ID 形如 `text/c_zh/<ID>`），正文是去标签后的文本。
+- `text-conflict`：同一文本 ID 在不同拆分源里的异文逐变体成块，附来源文件。
+- `script`：每个脚本模块一块概览，加上规范版本的每个原型摘要（参数、局部变量、upvalue、常量）；完整指令在 `disasm/`。
+- `ui`：UMG 界面蓝图的控件树、绑定属性与嵌套子界面。
+- `protocol`：`cs_balatro.proto` 的总览与逐条 message 定义。
+- `assets`：PNG 图片清单（逻辑名、尺寸、体积、包内相对路径）。
+- `overview`：资源包总览与检索说明。
+
+`knowledge search` 的 `--category` 过滤类别，`--topic` 过滤子类别（如 `c_zh`、`小丑`、`配置表:p_balatropveleveltable`），`--json` 输出含完整正文的 JSON 列表；`knowledge get <分块 id>` 取单块原文，`outline` / `stats` 查看分类统计与 manifest。脚本没有实现完整 Lua 反编译器：知识库给出行号、原型结构、常量与字节码反汇编作为证据，源码级语义需结合反汇编推断，不做臆测；界面蓝图不含本地化文案，文案通过文本 ID 在文本表中查；同一文本 ID 的异文不做取舍。`knowledge/` 里的游戏文案与界面文本属于游戏本体，原始素材与构建产物都不要提交到仓库。
+
 ## 使用 MCP 调试
 
 源码运行默认启用内置 MCP 服务，发布包默认关闭。它只监听 `127.0.0.1`，每次启动的端口和一次性 bearer token 会写入 `logs/mcp/connections/<pid>-<port>.json`，端口可在主配置中修改。MCP 能读取画面、执行代码和发送输入，请勿把 token 或连接文件交给不可信的人。
@@ -277,7 +328,7 @@ ok-script 3.0.31 没有公开的子会话扩展点，`src/child_session_python.p
 - 现有 PyAppify 更新器会优先选择 `deltas` 中 `from` 与已安装版本清单一致的补丁包，下载后校验 SHA-256 和基础文件，再替换变更文件；校验失败或没有匹配补丁时自动回退到按需读取或全量下载。旧版本没有补丁条目也能正常更新，因此客户端无需另写一套更新器。自定义 GitHub 镜像站同样作用于补丁下载。
 - 发布前应确认真实版本变更和可下载的 Release 资产，不要伪造版本号或随意创建标签。
 - 从 GitHub 下载较慢时，用户可在**关于 → App update**的**自定义GitHub镜像站(可选)**中配置；检查版本列表仍会访问 `api.github.com`。对应设置保存在 `configs/update_mirror.json`，也可用环境变量 `OK_SPA_UPDATE_MIRROR` 指定。`src/update_mirror.py` 将更新源路由改为自动选择：有 Mirror 酱 CDK 时优先 Mirror 酱，失败后回退 GitHub；没有 CDK 时只走 GitHub，经自定义镜像站（若已配置）或直连。`src/update_source_ui.py` 将 CDK 输入、保存和购买按钮合入应用更新卡片，不再显示独立更新源栏或手动选择器；无 CDK 时不显示 Mirror 酱所需的提示，也不查询或尝试 Mirror 酱。
-- 源码运行由 `src/dev_update_source.py` 接入同一套自动更新源检查体验：仅在 `pyappify.is_package_install()` 为假时，把发布包的自动路由、Mirror 酱 CDK 校验／保存和版本列表查询适配到源码模式。CDK 保存在 `configs/dev_update_source.json`，也可用 `PYAPPIFY_MIRRORCHYAN_CDK` 提供；旧的 `PYAPPIFY_UPDATE_SOURCE` 与已保存的手动选择不再生效。Mirror 酱版本查询使用与 `pyappify.yml` 一致的 `rid: yiboTvT_ok-spa` 和 `os: win`，不携带 CDK，不占用每日下载次数；查询失败时与发布包一样回退到 GitHub 列表。该适配只绕过 UI 的源码门禁，不伪装成已安装包，也不替换 `update_to_version`，所以源码升级仍由原有 Git 更新流程执行，不会下载或应用发布包。CDN 的未鉴权发布说明可能只是占位提示；不要提交包含 CDK 的本地配置。
+- 源码运行由 `src/dev_update_source.py` 接入同一套自动更新源检查体验：仅在 `pyappify.is_package_install()` 为假时，把发布包的自动路由、Mirror 酱 CDK 校验／保存和版本列表查询适配到源码模式。CDK 保存在 `configs/dev_update_source.json`，也可用 `PYAPPIFY_MIRRORCHYAN_CDK` 提供；旧的 `PYAPPIFY_UPDATE_SOURCE` 与已保存的手动选择不再生效。Mirror 酱版本查询使用与 `pyappify.yml` 一致的 `rid: yiboTvT_ok-spa` 和 `os: win`，不携带 CDK，不占用每日下载次数；查询通道随“检查测试版本”选择：不勾选只查询 stable，勾选时同时查询 stable 与 beta 通道并合并列表；查询失败时与发布包一样回退到 GitHub 列表。该适配只绕过 UI 的源码门禁，不伪装成已安装包，也不替换 `update_to_version`，所以源码升级仍由原有 Git 更新流程执行，不会下载或应用发布包。CDN 的未鉴权发布说明可能只是占位提示；不要提交包含 CDK 的本地配置。
 - 发布前需在上游仓库配置 Actions Secret `MirrorChyanUploadToken`。Release 附件上传完成后，构建工作流会触发上传，将推荐给用户的 HTTP setup（`win/x64`）和全量 ZIP（`win`，架构留空）同步到 Mirror 酱的 `yiboTvT_ok-spa`。应用内更新使用 ZIP，补丁和更新索引保留在 GitHub；Release 正文末尾附有带来源标记的 Mirror 酱入口。发布说明由 `MirrorChyan/release-note-action` 从 Release 正文同步；修改 Release 正文触发 `release` 的 `edited` 事件，也可手动触发该工作流，而应用通过未携带 CDK 的版本接口读取说明时可能得到占位内容。
 - GitHub 推送受限时，可使用 `gh api` 或等价的认证方式。不要为此改写提交历史或泄露凭据。
 
@@ -288,8 +339,8 @@ ok-script 3.0.31 没有公开的子会话扩展点，`src/child_session_python.p
 | 适配器与被替换成员 | 为什么必须替换（pyappify 1.0.30 核实依据） | 影响范围 | 上游 issue 状态 | 移除条件 |
 | --- | --- | --- | --- | --- |
 | `src/update_mirror.py::install_update_mirror()`：`package_update._open`、`package_range.RemoteFile._open`、`package_update._ordered_sources`（并读取 `package_update._cdk` 与 `SOURCE_*` 常量） | 1.0.30 没有镜像或路由扩展点：`package_update._open` 直接调用 `urllib.request.urlopen`，`RemoteFile._open` 优先复用缓存的重定向签名 CDN 地址，两者都不经过可配置的 URL 重写；`_ordered_sources(app_dir, sources)` 只按 `PYAPPIFY_UPDATE_SOURCE` 或 `update-settings.json` 的 `source` 手动选择排序，不读取 CDK，而 `_sources` 会把保存了 `mirrorchyan_rid` 的源追加进候选，无 CDK 时仍会查询并尝试 MirrorChyan（实测无手动选择时返回 `['github','mirrorchyan','http']`）。ok-spa 需要“有 CDK 时 MirrorChyan 优先、失败回退 GitHub；无 CDK 时只走 GitHub（可经自定义镜像）”。 | 仅应用内更新的版本索引与包下载路由（全量、增量补丁与分段读取）；不改变下载后的 SHA-256、基础文件校验和补丁回退逻辑，不改变安装与发布流程。 | 未提交；自动选源与自定义 GitHub 镜像属于 ok-spa 产品策略，pyappify 1.0.30 无公共路由扩展点，本仓库未接入 pyappify 的上游 issue 跟踪。 | pyappify 提供公共的更新源排序与 HTTP 请求/镜像扩展点后，删除对应替换。 |
-| `src/update_versions.py::install_update_versions()`：`versions.is_greater_version`、`versions.sort_version_tags`，并同步 `pyappify` 与 `package_update` 中的同名绑定（读取 `versions.version_tag_key`、`package_update._relation`、`_entries`） | 1.0.30 的比较与排序只理解旧式带分隔符的 `vX.Y.Z-beta.N` 测试版标签；ok-spa 的 `v0.15beta1` 是追加式标签。实测原版 `is_greater_version('v0.15beta1','v0.15')` 与反向均为 `False`；`sort_version_tags(['v0.15','v0.15beta2','v0.15beta10','v0.15beta1','v0.16','notes'])` 返回 `['v0.16','v0.15','v0.15beta10','v0.15beta2','v0.15beta1']`，稳定版排在测试版前；`version_tag_key('v0.15beta1')=(0,15,0,0,2,1,'')` 被当成旧式 beta，与 `v0.15` 的 `(0,15,0,0,5,-1,'')` 关系相反。客户端需把 `v0.15beta1` 识别为 `v0.15` 之后、`v0.16` 之前的更新并正确排序。 | 仅更新卡片的版本关系判定、版本列表与更新说明排序；不生成或改写标签，不改变发布流程，测试版是否展示仍由未改动的 `is_release_version` 与 GitHub Pre-release 标记控制。 | 未提交；追加式 beta 版本号是 ok-spa 既有发布约定，上游没有对应格式，本仓库未接入 pyappify 的上游 issue 跟踪，先在本表记录。 | pyappify 原生支持 `vX.YbetaN` 的比较与排序后删除。 |
-| `src/dev_update_source.py::install_dev_update_source(rid)`：`pyappify.get_update_sources`、`set_update_source`、`set_mirrorchyan_cdk`、`set_mirrorchyan_rid`、`check_mirrorchyan_cdk`、`get_version_list`；`ok.ui.qt.about.MirrorChyan.setup_mirrorchyan` 与 `AboutTab.setup_mirrorchyan`（消费 `package_update._mirrorchyan_query`、`_note_lines`、`_entries`、`_process._raise_if_exit_requested` 与 `MIRRORCHYAN_*` 常量） | 1.0.30 的更新源读写绑定到安装包目录与 `update-settings.json` 的手动 `source`，`get_version_list` 依赖打包清单；`check_mirrorchyan_cdk(rid=...)` 构造的查询不含 `os`，MirrorChyan 对缺少 `os` 的探测返回 8001，而且读取的是打包版本而非当前源码版本；`ok.ui.qt.about.MirrorChyan` 在源码模式下由 `is_pyappify_disabled()` 隐藏。ok-spa 源码运行需要同一套自动更新源检查体验，同时不伪装成已安装包、不替换 `update_to_version`，因此仅在 `pyappify.is_package_install()` 为假时替换这些入口：使用与 `pyappify.yml` 一致的 `rid: yiboTvT_ok-spa`、`os: win` 与不带 CDK 的版本查询，CDK 独立保存在 `configs/dev_update_source.json`。 | 仅源码 checkout 的更新源检查与 CDK 校验/保存界面；发布版（`is_package_install()` 为真）不安装；不改变 Git 更新流程，不下载或应用发布包。 | 未提交；绕过 UI 源码门禁是 ok-spa 开发体验需求，发布包行为不受影响，pyappify 未提供源码模式更新源扩展点，本仓库未接入其上游 issue 跟踪，以本表记录。 | pyappify 或 ok-script 提供官方源码模式的更新源检查扩展点后删除。 |
+| `src/update_versions.py::install_update_versions()`：`versions.is_greater_version`、`versions.sort_version_tags`，并同步 `pyappify` 与 `package_update` 中的同名绑定（读取 `versions.version_tag_key`、`package_update._relation`、`_entries`）；另包装 `package_update.get_version_list`、`_mirrorchyan_versions`、`_mirrorchyan_query`、`_package_plan` 以接入 Mirror 酱 beta 通道 | 1.0.30 的比较与排序只理解旧式带分隔符的 `vX.Y.Z-beta.N` 测试版标签；ok-spa 的 `v0.15beta1` 是追加式标签。实测原版 `is_greater_version('v0.15beta1','v0.15')` 与反向均为 `False`；`sort_version_tags(['v0.15','v0.15beta2','v0.15beta10','v0.15beta1','v0.16','notes'])` 返回 `['v0.16','v0.15','v0.15beta10','v0.15beta2','v0.15beta1']`，稳定版排在测试版前；`version_tag_key('v0.15beta1')=(0,15,0,0,2,1,'')` 被当成旧式 beta，与 `v0.15` 的 `(0,15,0,0,5,-1,'')` 关系相反。客户端需把 `v0.15beta1` 识别为 `v0.15` 之后、`v0.16` 之前的更新并正确排序。另外 1.0.30 的 `get_version_list(release_only=False)` 在 MirrorChyan 路线仍只固定查询 stable 通道，列表检测不到 beta，下载测试版目标也不会切换到 beta 通道；ok-spa 按 `release_only` 在查询 stable 时合并 beta 通道的版本列表，并让测试版目标走 beta 下载通道。 | 更新卡片的版本关系判定、版本列表与更新说明排序，以及 Mirror 酱路线下测试版的列表检测与下载通道；不生成或改写标签，不改变发布流程，GitHub 路线是否展示测试版仍由未改动的 `is_release_version` 与 Pre-release 标记控制。包装只在进程内生效，Git-setup 启动器在进程外查询版本，不受影响。 | 未提交；追加式 beta 版本号是 ok-spa 既有发布约定，上游没有对应格式，且 MirrorChyan 通道需要 beta 列表支持，本仓库未接入 pyappify 的上游 issue 跟踪，先在本表记录。 | pyappify 原生支持 `vX.YbetaN` 的比较与排序、并按测试版选项查询 MirrorChyan beta 通道后删除。 |
+| `src/dev_update_source.py::install_dev_update_source(rid)`：`pyappify.get_update_sources`、`set_update_source`、`set_mirrorchyan_cdk`、`set_mirrorchyan_rid`、`check_mirrorchyan_cdk`、`get_version_list`；`ok.ui.qt.about.MirrorChyan.setup_mirrorchyan` 与 `AboutTab.setup_mirrorchyan`（消费 `package_update._mirrorchyan_query`、`_note_lines`、`_entries`、`_process._raise_if_exit_requested` 与 `MIRRORCHYAN_*` 常量） | 1.0.30 的更新源读写绑定到安装包目录与 `update-settings.json` 的手动 `source`，`get_version_list` 依赖打包清单；`check_mirrorchyan_cdk(rid=...)` 构造的查询不含 `os`，MirrorChyan 对缺少 `os` 的探测返回 8001，而且读取的是打包版本而非当前源码版本；`ok.ui.qt.about.MirrorChyan` 在源码模式下由 `is_pyappify_disabled()` 隐藏。ok-spa 源码运行需要同一套自动更新源检查体验，同时不伪装成已安装包、不替换 `update_to_version`，因此仅在 `pyappify.is_package_install()` 为假时替换这些入口：使用与 `pyappify.yml` 一致的 `rid: yiboTvT_ok-spa`、`os: win` 与不带 CDK 的版本查询，CDK 独立保存在 `configs/dev_update_source.json`；版本查询不勾选“检查测试版本”时只查 stable，勾选时合并 stable 与 beta 通道。 | 仅源码 checkout 的更新源检查与 CDK 校验/保存界面；发布版（`is_package_install()` 为真）不安装；不改变 Git 更新流程，不下载或应用发布包。 | 未提交；绕过 UI 源码门禁是 ok-spa 开发体验需求，发布包行为不受影响，pyappify 未提供源码模式更新源扩展点，本仓库未接入其上游 issue 跟踪，以本表记录。 | pyappify 或 ok-script 提供官方源码模式的更新源检查扩展点后删除。 |
 
 ## PR 的 AI 初审
 
