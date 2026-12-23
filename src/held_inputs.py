@@ -6,7 +6,7 @@ import weakref
 
 from ok import Logger
 
-from src.compat.ok_script.forced_release import force_release_input
+from src.compat.ok_script.forced_release import force_release_input, notify_release_hooks
 
 logger = Logger.get_logger(__name__)
 
@@ -116,6 +116,11 @@ def release_held_inputs(executor, *, run_listeners=True):
     """
     if executor is None:
         return 0
+    # Cancel unsolicited foreground gestures before a single release event is
+    # dispatched.  This runs even when the ledger is empty: a pause or stop
+    # must revoke an issued ticket even if nothing was pressed yet.  The call
+    # is made outside ``_lock`` because hooks may inspect the held ledger.
+    notify_release_hooks(executor)
     with _lock:
         try:
             entries = list(_held.pop(executor, ()))
@@ -130,7 +135,9 @@ def release_held_inputs(executor, *, run_listeners=True):
         try:
             # Backend-specific release calls live in the ok-script compat
             # adapter; this module only knows which controls are still held.
-            if force_release_input(interaction, kind, name, owner=executor):
+            # Hooks were already notified once for this batch; do not repeat
+            # them per control.
+            if force_release_input(interaction, kind, name, owner=executor, notify=False):
                 released += 1
             elif _owner_still_holds(interaction, kind, name):
                 retry.append((kind, name))

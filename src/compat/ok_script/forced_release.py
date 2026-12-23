@@ -36,12 +36,101 @@ Safety contract (covered by ``tests/TestFocusPause.py``):
 
 from __future__ import annotations
 
+import threading
+import time
+import weakref
+
 from ok import Logger
 
 logger = Logger.get_logger(__name__)
 
 PINNED_OK_SCRIPT_VERSION = "3.0.31"
 _HELD_KINDS = ("mouse", "key")
+
+# How long forced cleanup waits for in-flight gesture hooks to acknowledge
+# cancellation before it releases the controls anyway.  Bounded on purpose:
+# releasing a stuck control must never depend on another thread being healthy.
+RELEASE_HOOK_WAIT_SECONDS = 0.1
+
+_hook_lock = threading.RLock()
+_release_hooks: "weakref.WeakKeyDictionary[object, list]" = weakref.WeakKeyDictionary()
+
+
+def _executor_of(subject):
+    """Resolve the executor a task belongs to; an executor resolves to itself."""
+    return getattr(subject, "executor", None) or subject
+
+
+def register_release_hook(subject, callback):
+    """Run ``callback`` before any forced release acts for ``subject``'s executor.
+
+    This is the cleanup-side half of the unsolicited-gesture contract: a
+    gesture that is still deciding whether to send input registers here, and
+    every forced cleanup (``release_held_inputs``, ``force_release_input``)
+    cancels it before a single release event is dispatched.  ``callback`` takes
+    no arguments and returns ``None`` or a ``threading.Event``-like object whose
+    ``wait(timeout)`` acknowledges cancellation.  Returns an idempotent
+    ``unregister`` callable; subjects that cannot be weakly referenced simply
+    are not hooked.
+    """
+    executor = _executor_of(subject)
+    if executor is None or not callable(callback):
+        return lambda: None
+    try:
+        with _hook_lock:
+            hooks = _release_hooks.setdefault(executor, [])
+            hooks.append(callback)
+    except (TypeError, AttributeError):
+        return lambda: None
+
+    def unregister():
+        try:
+            with _hook_lock:
+                hooks = _release_hooks.get(executor)
+                if hooks and callback in hooks:
+                    hooks.remove(callback)
+                    if not hooks:
+                        _release_hooks.pop(executor, None)
+        except (TypeError, AttributeError):
+            pass
+
+    return unregister
+
+
+def notify_release_hooks(subject):
+    """Cancel in-flight gestures for ``subject``'s executor before releasing.
+
+    Every registered hook is invoked once, outside the registry lock, and gets
+    at most ``RELEASE_HOOK_WAIT_SECONDS`` in total to acknowledge; a hook that
+    raises or times out is logged and never blocks the release that follows.
+    Returns the number of hooks invoked.
+    """
+    executor = _executor_of(subject)
+    if executor is None:
+        return 0
+    try:
+        with _hook_lock:
+            hooks = list(_release_hooks.get(executor, ()))
+    except (TypeError, AttributeError):
+        return 0
+    if not hooks:
+        return 0
+    deadline = time.monotonic() + RELEASE_HOOK_WAIT_SECONDS
+    invoked = 0
+    for callback in hooks:
+        invoked += 1
+        try:
+            acknowledgement = callback()
+        except Exception as exc:
+            logger.warning(f"release hook failed before forced cleanup: {exc}")
+            continue
+        wait = getattr(acknowledgement, "wait", None)
+        if acknowledgement is not None and not isinstance(acknowledgement, bool) and callable(wait):
+            try:
+                wait(max(0.0, deadline - time.monotonic()))
+            except Exception as exc:
+                logger.warning(f"release hook acknowledgement failed: {exc}")
+    return invoked
 
 
 def _release_pynput(interaction, name):
@@ -104,7 +193,7 @@ def _release_cursor_sync(interaction, kind, name, owner=None):
     return posted or navigation
 
 
-def force_release_input(interaction, kind, name, owner=None):
+def force_release_input(interaction, kind, name, owner=None, *, notify=True):
     """Send one release for a held input, bypassing ok-script's focus gate.
 
     ``kind`` is ``"mouse"`` or ``"key"`` and ``name`` is the same control name
@@ -114,7 +203,10 @@ def force_release_input(interaction, kind, name, owner=None):
     the executor (or task) the unified cleanup is acting for; navigation keys
     pressed by a real keyboard are only released when it is their owner.
     Errors raised by the backend propagate so the caller can log them and
-    keep releasing the remaining controls.
+    keep releasing the remaining controls.  Before anything is dispatched,
+    release hooks registered for ``owner``'s executor are notified so an
+    in-flight unsolicited gesture is cancelled first; the unified cleanup
+    passes ``notify=False`` because it already notified once for the batch.
     """
     from src.compat.ok_script.interactions import (
         is_child_session_interaction,
@@ -125,6 +217,8 @@ def force_release_input(interaction, kind, name, owner=None):
 
     if interaction is None or kind not in _HELD_KINDS:
         return False
+    if notify:
+        notify_release_hooks(owner)
     if is_pynput_interaction(interaction):
         return _release_pynput(interaction, name)
     if is_pydirect_interaction(interaction):
