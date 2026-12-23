@@ -52,6 +52,7 @@ jobs:
           CONFIG__MODEL: openai/deepseek-v4.1-flash-1214
           CONFIG__FALLBACK_MODELS: "[]"
           CONFIG__CUSTOM_MODEL_MAX_TOKENS: "128000"
+          CONFIG__AI_TIMEOUT: "300"
           CONFIG__ENABLE_AUTO_APPROVAL: "false"
           CONFIG__RESPONSE_LANGUAGE: "zh-CN"
           GITHUB_ACTION_CONFIG__AUTO_REVIEW: "true"
