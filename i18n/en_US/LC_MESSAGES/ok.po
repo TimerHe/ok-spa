@@ -1062,6 +1062,18 @@ msgstr ""
 "Opt-in OCR step: use only the single visible 领取全部 / 一键领取 button. Single "
 "attachments are left alone; never selects, deletes, or reads mail content."
 
+msgid "Claim Fourteen-day Forecast"
+msgstr "Claim Fourteen-day Forecast"
+
+msgid ""
+"Experimental: click one explicit, unambiguous claim button only; the receipt "
+"or two stable frames confirm it; ambiguity or timeout stops without retry. "
+"No click before real 16:9 calibration."
+msgstr ""
+"Experimental: click one explicit, unambiguous claim button only; the receipt "
+"or two stable frames confirm it; ambiguity or timeout stops without retry. "
+"No click before real 16:9 calibration."
+
 msgid "Clue Click Interval (s)"
 msgstr "Clue Click Interval (s)"
 

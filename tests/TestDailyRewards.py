@@ -978,7 +978,7 @@ class TestAutoDailyRewardsIntegration(unittest.TestCase):
         report = self.saved_report()
         self.assertEqual(len(report["modules"]), 1)
         self.assertIn(
-            "Disabled daily steps: roam, pass, plan, signin, mail, training, gifts.",
+            "Disabled daily steps: roam, pass, plan, signin, mail, forecast, training, gifts.",
             report["message"],
         )
 

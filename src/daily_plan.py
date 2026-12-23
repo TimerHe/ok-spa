@@ -87,6 +87,13 @@ DAILY_STEPS = (
         "Experimental OCR: one 领取全部 / 一键领取 button only; no single attachments. Calibrate first.",
     ),
     DailyStep(
+        "forecast", "Claim Fourteen-day Forecast", "extras", False,
+        "十四日推演",
+        "实验性：仅点明确且唯一的待领取按钮；到账以回执或两帧状态变化确认；歧义/超时即停，不重试。真实 16:9 样本校准前不会点击。",
+        "Fourteen-day Forecast",
+        "Experimental: click one explicit, unambiguous claim button only; the receipt or two stable frames confirm it; ambiguity or timeout stops without retry. No click before real 16:9 calibration.",
+    ),
+    DailyStep(
         "training", "Run Auto Training", "training", False,
         "自动历练",
         "选择副本、模式与倍率后执行；会真实消耗体力并按计划领取奖励，只读预览开启时跳过。",
@@ -104,7 +111,9 @@ DAILY_STEPS = (
 STEP_BY_ID = {step.id: step for step in DAILY_STEPS}
 # Keep the opt-in training step ahead of the daily claims, as it was when it
 # ran as an embedded option.  It can still be moved anywhere on the page.
-DEFAULT_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail", "gifts")
+DEFAULT_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail", "forecast", "gifts")
+_V3_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail", "gifts")
+_V2_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail")
 STEP_CONFIG_KEYS = tuple(step.config_key for step in DAILY_STEPS)
 
 
@@ -116,7 +125,7 @@ def step_text(step_id: str) -> tuple[str, str, str, str]:
 
 ORDER_KEY = "Daily Plan Order"
 VERSION_KEY = "Daily Plan Version"
-PLAN_VERSION = 3
+PLAN_VERSION = 4
 _LEGACY_PLAN_ORDER = ("estate", "roam", "pass", "plan", "signin", "mail")
 # Compatibility key from the original single-master implementation. It is read
 # once during migration and is deliberately ignored after that: the
@@ -160,9 +169,13 @@ def validate_order(value) -> str | None:
 def upgrade_order(value):
     """Accept only complete legacy permutations; keep all user ordering."""
     if isinstance(value, (list, tuple)) and all(isinstance(x, str) for x in value):
-        for old, prefix in ((_LEGACY_PLAN_ORDER, ["training"]), (DEFAULT_PLAN_ORDER[:-1], [])):
-            if len(value) == len(old) and set(value) == set(old):
-                return [*prefix, *value, "gifts"]
+        if len(value) == len(_V3_PLAN_ORDER) and set(value) == set(_V3_PLAN_ORDER):
+            return [*value, "forecast"]
+        if len(value) == len(_V2_PLAN_ORDER) and set(value) == set(_V2_PLAN_ORDER):
+            return [*value, "gifts", "forecast"]
+        legacy = _LEGACY_PLAN_ORDER
+        if len(value) == len(legacy) and set(value) == set(legacy):
+            return ["training", *value, "gifts", "forecast"]
     return value
 
 

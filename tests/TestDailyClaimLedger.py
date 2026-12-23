@@ -373,6 +373,7 @@ class TestDailyReviewLabels(unittest.TestCase):
             "daily_plan": ("日常阶段礼领奖", "自动日常（阶段计划）"),
             "daily_signin": ("日常开幕签到领奖", "自动日常（开幕签到）"),
             "daily_mail": ("日常邮件领取", "自动日常（邮件）"),
+            "fourteen_day_forecast": ("日常十四日推演领奖", "自动日常（十四日推演）"),
         }
         known = set(DailyRewardsRunner.CLAIM_KINDS.values()) | set(DailyExtrasRunner.CLAIM_KINDS.values())
         self.assertEqual(known, set(expected))
