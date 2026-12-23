@@ -221,6 +221,16 @@ class TestAutoCardGameTask(unittest.TestCase):
             self.assertTrue(task.run())
         self.assertIs(runner_cls.call_args.kwargs["rewards"], False)
 
+    def test_zero_reward_limit_keeps_claiming_enabled_but_skips_rewards(self):
+        task = self.make_task()
+        task.config["Reward Claim Limit"] = 0
+        with patch("src.tasks.AutoCardGameTask.CardSession"), \
+                patch("src.tasks.AutoCardGameTask.ensure_ready"), \
+                patch("src.tasks.AutoCardGameTask.CardGameRunner") as runner_cls:
+            runner_cls.return_value.run.return_value = "all_cleared"
+            self.assertTrue(task.run())
+        self.assertIs(runner_cls.call_args.kwargs["rewards"], False)
+
     def load_with_disk_config(self, raw=None):
         """Load through the real ok-script Config, in an isolated cwd."""
         with TemporaryDirectory() as tmp:
