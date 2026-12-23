@@ -155,6 +155,8 @@ class GiftReader(RewardsReader):
         record kept for the user is the highlighted avatar slot plus the
         unlock hint the game prints under the banner.
         """
+        if frame.shape[:2] != (720, 1280):
+            return ""
         hint = _one([text for text, cx, cy in
                      self.words(frame, 60, 358, 520, 402,
                                 threshold=self.PROFILE_STRICT_THRESHOLD)
