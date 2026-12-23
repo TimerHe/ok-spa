@@ -704,34 +704,42 @@ def _goal_scroll_step(shift, used):
     return max(1, min(_GOAL_SCROLL_MAX, int(_GOAL_SCROLL_SAFE / per_notch)))
 
 
-def _goal_choice(material, cards):
+def _goal_choice(material, cards, *, missing=None):
     """Collect every stamina-consuming dungeon seen for the material.
 
-    ``cards`` holds ``(title, stamina)`` pairs seen for the material.  Returns
-    ``(dungeons, reason)``; ``dungeons`` lists the supported
-    stamina-consuming dungeons in the order they appear on the page, or is
-    None with a user-facing reason when the category offers nothing payable
-    or a paid task is not supported.  Free tasks never take part in the
-    decision.
+    ``cards`` holds ``(title, stamina)`` pairs seen for the material.
+    ``material`` names the chosen material category, or is None when the whole
+    page is used.  ``missing`` names a chosen category whose header was not
+    recognized; the cards then come from the other material categories found
+    on the page.  Returns ``(dungeons, reason)``; ``dungeons`` lists the
+    supported stamina-consuming dungeons in the order they appear on the page,
+    or is None with a user-facing reason when nothing payable exists or a
+    paid task is not supported.  Free tasks never take part in the decision.
     """
     entries = []
     for title, stamina in cards:
         entry = (title, bool(stamina))
         if entry not in entries:
             entries.append(entry)
+    if material:
+        where = f"的「{material}」分类下"
+    elif missing:
+        where = f"未找到「{missing}」分类，其他分类下"
+    else:
+        where = ""
     if not entries:
-        return None, f"培养目标页的「{material}」分类下没有可刷取的副本，未前往"
+        return None, f"培养目标页{where}没有可刷取的副本，未前往"
     stamina_titles = []
     for title, stamina in entries:
         if stamina and title not in stamina_titles:
             stamina_titles.append(title)
     if not stamina_titles:
-        return None, (f"培养目标页的「{material}」分类下只有不消耗体力的任务，"
+        return None, (f"培养目标页{where}只有不消耗体力的任务，"
                       "已自动排除，未前往")
     unsupported = [title for title in stamina_titles
                    if title not in TRAINING_DUNGEON_OPTIONS]
     if unsupported:
-        return None, (f"培养目标页的「{material}」分类下的消耗体力任务"
+        return None, (f"培养目标页{where}的消耗体力任务"
                       f"「{'、'.join(unsupported)}」不在自动历练支持的副本中，未前往")
     return stamina_titles, ""
 
@@ -896,11 +904,16 @@ class TrainingFlow:
         self.target = target
         # Follow-goal mode starts with target=None and reads the dungeon from
         # the 培养目标 overview; ``goal_material`` is the chosen material
-        # category.  A normal run passes a fixed target and no goal_material.
+        # category, or None to use every stamina-consuming task on the page.
+        # A normal run passes a fixed target and no goal_material.
         self.goal_material = goal_material
-        # Every stamina-consuming dungeon found under the followed material,
-        # in page order; the runner rotates through them run by run.
+        # Every stamina-consuming dungeon found under the followed material
+        # (or on the whole page when none is specified), in page order; the
+        # runner rotates through them run by run.
         self.goal_dungeons = []
+        # True when the chosen material category was not recognized and the
+        # other material categories found on the page were used instead.
+        self.goal_material_missing = False
         self.guard = guard
         self.combat_guard = combat_guard or guard
         self.clock = clock
@@ -1186,18 +1199,23 @@ class TrainingFlow:
 
         Only stamina-consuming cards count; free tasks are ignored.  The list
         is scanned from the top so a material category whose header or cards
-        are below the fold is still read.  Anything ambiguous stops before a
-        tab, travel or stamina action is sent.  When the material category
-        lists several stamina-consuming tasks, all of them are returned in
-        page order so the runner can rotate through them.
+        are below the fold is still read.  With a chosen material category
+        that is recognized, only its paid tasks are returned.  When it cannot
+        be recognized, the other material categories found on the page are
+        used instead; when no category was specified (the default
+        「请选择培养目标分类」) every paid task on the page is used from the
+        top down.  In every case the dungeons keep their page order so the
+        runner can rotate through them.  Anything ambiguous stops before a
+        tab, travel or stamina action is sent.
         """
         material = self.goal_material
-        if material not in GOAL_MATERIALS:
+        if material is not None and material not in GOAL_MATERIALS:
             raise TrainingSkip("未选择培养目标分类，未前往")
         # A previous visit may have left the list scrolled to the bottom.
         self._goal_scroll(_GOAL_SCROLL_UP)
         self._sleep(.20)
         seen = []
+        fallback = []
         started = False
         finished = False
         signature = None
@@ -1217,30 +1235,44 @@ class TrainingFlow:
                 scroll_count = _goal_scroll_step(
                     _goal_shift(previous_cards, cards), scroll_count)
             previous_cards = cards
-            target_ys = [header_y for name, header_y in headers if name == material]
+            target_ys = ([header_y for name, header_y in headers if name == material]
+                         if material is not None else [])
             if target_ys:
                 started = True
                 top = max(target_ys)
-                for owner, title, _point, y in cards:
-                    if owner != material:
-                        continue
-                    entry = (title, bool(_stamina_cost(frame, y)))
+            elif started and material is not None and headers:
+                # The chosen category's header scrolled off the top edge.  Rows
+                # still visible above the next material header are its
+                # remaining cards, exactly as in the original scan.
+                top = None
+            else:
+                top = None
+            next_y = min((header_y for _name, header_y in headers), default=None)
+            # Cards are attributed to the recognized material header above
+            # them.  With no category specified every card on the page is
+            # considered (free ones are filtered by their stamina cost below).
+            for owner, title, _point, y in cards:
+                target_row = (material is None or owner == material
+                              or (started and not target_ys and owner is None
+                                  and (next_y is None or y <= next_y)))
+                entry = (title, bool(_stamina_cost(frame, y)))
+                if target_row:
+                    # Unspecified category: every paid task on the page in
+                    # page order.  Chosen category: its own paid tasks.
                     if entry not in seen:
                         seen.append(entry)
-                if any(name != material and header_y > top + 20
-                       for name, header_y in headers):
-                    finished = True
-            elif started:
-                # The material header scrolled off the top edge.  Rows above
-                # the next material header are this material's remaining cards.
-                next_y = min((header_y for _name, header_y in headers), default=None)
-                for _owner, title, _point, y in cards:
-                    if next_y is not None and y > next_y:
-                        continue
-                    entry = (title, bool(_stamina_cost(frame, y)))
-                    if entry not in seen:
-                        seen.append(entry)
-                if next_y is not None:
+                elif owner in GOAL_MATERIALS and entry not in fallback:
+                    # Other material categories, kept for the fallback when
+                    # the chosen category's header is never recognized.
+                    fallback.append(entry)
+            if material is not None:
+                if target_ys:
+                    if any(name != material and header_y > top + 20
+                           for name, header_y in headers):
+                        finished = True
+                elif started and headers:
+                    # Its remaining rows were collected above; stop once the
+                    # next material header has entered view.
                     finished = True
             if finished:
                 break
@@ -1255,13 +1287,25 @@ class TrainingFlow:
                 signature = signature_now
             self._goal_scroll(-scroll_count)
         else:
+            if material is None:
+                raise TrainingSkip("培养目标页滚动后仍未读完，未前往")
             raise TrainingSkip(f"培养目标页滚动后仍未读完「{material}」分类，未前往")
-        if not started:
-            raise TrainingSkip(f"培养目标页未找到「{material}」分类，未前往")
+        self.goal_material_missing = bool(material is not None and not started)
+        if self.goal_material_missing:
+            # The chosen category is not on the page (not offered by the
+            # current goal, or its header stayed unrecognized): automatically
+            # use every other recognized material category's paid tasks.
+            dungeons, reason = _goal_choice(None, fallback, missing=material)
+            if dungeons is None:
+                raise TrainingSkip(reason)
+            self._report_navigation(
+                f"培养目标页未识别到「{material}」分类，改用其他分类 → {'、'.join(dungeons)}")
+            return dungeons
         dungeons, reason = _goal_choice(material, seen)
         if dungeons is None:
             raise TrainingSkip(reason)
-        self._report_navigation(f"跟随培养目标「{material}」→ {'、'.join(dungeons)}")
+        label = f"「{material}」" if material else "（未指定材料分类）"
+        self._report_navigation(f"跟随培养目标{label} → {'、'.join(dungeons)}")
         return dungeons
 
     def _approach(self, view, walk, prompt, *, reward=False):

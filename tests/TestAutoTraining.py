@@ -2863,44 +2863,57 @@ class TestTrainingGoalFollow(unittest.TestCase):
         for group in SUPPORTED_CATEGORIES:
             self.assertEqual(task.config_type[group]["options"], [CHOOSE, *dungeons_in(group)])
 
-    def test_selection_requires_a_material_and_runner_gets_follow_goal_arguments(self):
+    def test_selection_follows_the_goal_with_or_without_a_material(self):
         from src.training_options import goal_material, selected, selection
 
         task = AutoTrainingTask(Mock(), None)
         task.config = dict(task.default_config)
         task.config[TRAINING_DUNGEON_CATEGORY] = FOLLOW_GOAL
-        # Follow-goal chosen but no material yet: nothing runnable, no fallback.
-        self.assertIsNone(selection(task.config))
+        # Follow-goal chosen but no material yet: scan the whole page and run
+        # every stamina-consuming task found there.
+        self.assertEqual(selection(task.config), ("goal", None))
         self.assertIsNone(selected(task.config))
         self.assertIsNone(goal_material(task.config))
+        training = Mock()
+        training.run.return_value = TrainingReport(
+            outcome="completed", mode="until_empty", dungeon="资金筹集、实战锻炼")
         with patch("src.tasks.AutoDailyTask.TrainingRunner") as factory, \
                 patch("src.tasks.AutoDailyTask.TaskRewardsSession"):
+            factory.return_value = training
             report, result = task._run_training()
-        factory.assert_not_called()
-        self.assertIsNone(result)
-        self.assertEqual(report.outcome, "not_applicable")
+        self.assertIsNone(factory.call_args.kwargs["dungeon"])
+        self.assertIsNone(factory.call_args.kwargs["goal_material"])
+        self.assertEqual(report.outcome, "completed")
+        self.assertIsNotNone(result)
 
         task.config[FOLLOW_GOAL] = "阅历材料"
         self.assertEqual(selection(task.config), ("goal", "阅历材料"))
         self.assertEqual(goal_material(task.config), "阅历材料")
         # A follow-goal selection never masquerades as a fixed dungeon.
         self.assertIsNone(selected(task.config))
-        training = Mock()
         training.run.return_value = TrainingReport(
             outcome="completed", mode="until_empty", dungeon="实战锻炼")
-        with patch("src.tasks.AutoDailyTask.TrainingRunner", return_value=training) as factory, \
+        with patch("src.tasks.AutoDailyTask.TrainingRunner") as factory, \
                 patch("src.tasks.AutoDailyTask.TaskRewardsSession"):
+            factory.return_value = training
             report, result = task._run_training()
         self.assertIsNone(factory.call_args.kwargs["dungeon"])
         self.assertEqual(factory.call_args.kwargs["goal_material"], "阅历材料")
         self.assertEqual(report.outcome, "completed")
         self.assertIsNotNone(result)
 
-    def test_runner_accepts_follow_goal_only_with_a_supported_material(self):
+    def test_runner_accepts_follow_goal_with_or_without_a_supported_material(self):
         session = FakeSession(world(), task=FakeOcrTask([]))
-        with self.assertRaises(ValueError):
-            TrainingRunner(session, goal_material=None, stability_timeout=.03, poll=.001,
-                           journal=PendingChargeLedger())
+        # No material specified: explicit None or the picker's default value
+        # both mean "scan the whole goal page".
+        for value in (None, GOAL_CHOOSE):
+            runner = TrainingRunner(session, goal_material=value, stability_timeout=.03,
+                                    poll=.001, journal=PendingChargeLedger())
+            self.assertTrue(runner.follow_goal)
+            self.assertIsNone(runner.selected_dungeon)
+            self.assertIsNone(runner.goal_material)
+            self.assertIsNone(runner.flow.target)
+            self.assertIsNone(runner.flow.goal_material)
         with self.assertRaises(ValueError):
             TrainingRunner(session, goal_material="不存在的材料", stability_timeout=.03,
                            poll=.001, journal=PendingChargeLedger())
@@ -2929,6 +2942,24 @@ class TestTrainingGoalFollow(unittest.TestCase):
         self.assertEqual(report.outcome, "completed")
         self.assertTrue(any("跟随培养目标「通用材料」" in note for note in report.notes))
         self.assertTrue(any("资金筹集" in note for note in report.notes))
+
+    def test_runner_reports_every_paid_task_when_no_material_is_specified(self):
+        session = FakeSession(world(), task=FakeOcrTask([]))
+        runner = TrainingRunner(session, goal_material=None, stability_timeout=.03,
+                                poll=.001, combat_timeout=12, journal=PendingChargeLedger())
+        flow = _FakeTrainingFlow([90])
+        original = flow.goto_list
+
+        def goto_list():
+            flow.target = "资金筹集"
+            return original()
+
+        flow.goto_list = goto_list
+        runner.flow = flow
+        report = runner.run()
+        self.assertEqual(report.dungeon, "资金筹集")
+        self.assertEqual(report.outcome, "completed")
+        self.assertTrue(any("跟随培养目标（未指定材料分类）" in note for note in report.notes))
 
     def _goal_runner(self, flow, *, material="阅历材料", mode="fixed", limit_runs=3,
                      multiplier="1x", reserve=0, dungeons=("实战锻炼", "重力实验")):
@@ -3001,6 +3032,18 @@ class TestTrainingGoalFollow(unittest.TestCase):
         self.assertEqual(names.count("retry"), 2)
         self.assertEqual(names.count("exit_result"), 1)
         self.assertFalse(any("轮换到消耗体力的任务" in note for note in report.notes))
+
+    def test_runner_rotates_all_stamina_dungeons_when_no_material_is_specified(self):
+        flow = _FakeTrainingFlow([150])
+        runner, flow, visited = self._goal_runner(
+            flow, material=None, mode="fixed", limit_runs=2, multiplier="1x",
+            dungeons=("资金筹集", "实战锻炼"))
+        report = runner.run()
+        self.assertEqual(report.outcome, "completed")
+        self.assertEqual(report.confirmed_runs, 2)
+        self.assertEqual(report.dungeon, "资金筹集、实战锻炼")
+        self.assertEqual(visited, ["资金筹集", "实战锻炼"])
+        self.assertTrue(any("跟随培养目标（未指定材料分类）" in note for note in report.notes))
 
     def test_stamina_cost_structure_on_real_templates_38_and_39(self):
         cases = (
@@ -3155,6 +3198,35 @@ class TestTrainingGoalFollow(unittest.TestCase):
         self.assertIsNone(dungeon)
         self.assertIn("没有可刷取的副本", reason)
 
+    def test_goal_choice_without_a_material_uses_every_paid_task_on_the_page(self):
+        # No material specified: everything paid across every material
+        # category, kept in page order, with free tasks still excluded.
+        self.assertEqual(
+            _goal_choice(None, [("于采集区获取", False), ("资金筹集", True),
+                                ("实战锻炼", True), ("大世界击败【狼人】类敌人后获取", False),
+                                ("重力实验", True), ("英雄的道路", True)]),
+            (["资金筹集", "实战锻炼", "重力实验", "英雄的道路"], ""))
+        # Repeated sightings from overlapping scroll steps are de-duplicated.
+        self.assertEqual(
+            _goal_choice(None, [("资金筹集", True), ("实战锻炼", True),
+                                ("资金筹集", True)]),
+            (["资金筹集", "实战锻炼"], ""))
+        dungeon, reason = _goal_choice(None, [("于采集区获取", False)])
+        self.assertIsNone(dungeon)
+        self.assertIn("只有不消耗体力的任务", reason)
+        self.assertIn("已自动排除", reason)
+        dungeon, reason = _goal_choice(None, [("不存在的任务", True)])
+        self.assertIsNone(dungeon)
+        self.assertIn("不在自动历练支持的副本中", reason)
+        dungeon, reason = _goal_choice(None, [])
+        self.assertIsNone(dungeon)
+        self.assertIn("没有可刷取的副本", reason)
+        # Fallback wording names the missing chosen material.
+        dungeon, reason = _goal_choice(None, [], missing="通用材料")
+        self.assertIsNone(dungeon)
+        self.assertIn("未找到「通用材料」分类", reason)
+        self.assertIn("其他分类下", reason)
+
     def _goal_flow(self, material):
         session = _FlowSession()
         flow = TrainingFlow(SimpleNamespace(), session, None, lambda: None,
@@ -3164,7 +3236,7 @@ class TestTrainingGoalFollow(unittest.TestCase):
     def test_resolve_goal_scans_from_top_and_picks_stamina_task_under_material(self):
         frames38, frames39 = object(), object()
         words = [self._words38(), self._words39()]
-        stamina = {646: True, 435: False, 579: False, 772: True}
+        stamina = {447: True, 646: True, 435: False, 579: False, 772: True}
 
         # 阅历材料: 实战锻炼 is on template 38; the free tasks below it (39) are
         # collected as non-stamina and excluded, so 实战锻炼 still wins.
@@ -3260,7 +3332,7 @@ class TestTrainingGoalFollow(unittest.TestCase):
             self._w("重力实验", 656, 772), self._w("30", 1350, 772),
             self._w("前往", 1523, 772),
         ]
-        stamina = {448: True, 435: False, 579: False, 646: True, 772: True}
+        stamina = {447: True, 435: False, 579: False, 646: True, 772: True}
         flow, session = self._goal_flow("阅历材料")
         flow._capture = Mock(return_value=object())
         with patch("src.training_flow._goal_words", return_value=page), \
@@ -3290,12 +3362,82 @@ class TestTrainingGoalFollow(unittest.TestCase):
     def test_resolve_goal_rejects_missing_material_without_scrolling(self):
         flow, session = self._goal_flow("通用材料")
         flow._capture = Mock(return_value=object())
-        with patch("src.training_flow._goal_words", return_value=self._words39()):
+        with patch("src.training_flow._goal_words", return_value=self._words39()), \
+                patch("src.training_flow._stamina_cost", return_value=False):
             with self.assertRaises(TrainingSkip) as caught:
                 flow._resolve_goal()
         self.assertIn("未找到「通用材料」分类", str(caught.exception))
+        self.assertIn("其他分类下", str(caught.exception))
         self.assertEqual(session.clicks, [])
         self.assertTrue(all(count == -1 for _x, _y, count in session.scrolls[1:]))
+
+    def test_resolve_goal_falls_back_to_other_categories_when_chosen_material_is_missing(self):
+        # 通用材料 is not on the page (only template 39's content is): the
+        # recognized 手法钻研材料 paid task 英雄的道路 is used instead, while
+        # its two free tasks are still excluded.
+        flow, session = self._goal_flow("通用材料")
+        flow.task.info_set = Mock()
+        flow._capture = Mock(return_value=object())
+        stamina = {435: False, 579: False, 772: True}
+        with patch("src.training_flow._goal_words", return_value=self._words39()), \
+                patch("src.training_flow._stamina_cost",
+                      side_effect=lambda frame, y: stamina[y]):
+            self.assertEqual(flow._resolve_goal(), ["英雄的道路"])
+        self.assertTrue(flow.goal_material_missing)
+        self.assertIsNone(flow.target)
+        self.assertEqual(session.clicks, [])
+        self.assertEqual(session.keys, [])
+        notes = [call.args[1] for call in flow.task.info_set.call_args_list]
+        self.assertTrue(any("未识别到「通用材料」分类，改用其他分类" in text for text in notes))
+        self.assertTrue(any("英雄的道路" in text for text in notes))
+
+    def test_resolve_goal_fallback_stops_when_other_categories_only_have_free_tasks(self):
+        page = [self._w("阅历材料", 600, 549),
+                self._w("于采集区获取", 684, 434), self._w("前往", 1523, 435),
+                self._w("大世界击败【狼人】类敌人后获取", 700, 579),
+                self._w("前往", 1523, 579)]
+        flow, session = self._goal_flow("通用材料")
+        flow._capture = Mock(return_value=object())
+        with patch("src.training_flow._goal_words", return_value=page), \
+                patch("src.training_flow._stamina_cost", return_value=False):
+            with self.assertRaises(TrainingSkip) as caught:
+                flow._resolve_goal()
+        self.assertIn("其他分类下", str(caught.exception))
+        self.assertIn("只有不消耗体力的任务", str(caught.exception))
+        self.assertEqual(session.clicks, [])
+        self.assertEqual(session.keys, [])
+
+    def test_resolve_goal_without_a_material_farms_every_paid_task_from_the_top(self):
+        frames38, frames39 = object(), object()
+        stamina = {447: True, 646: True, 435: False, 579: False, 772: True}
+        flow, session = self._goal_flow(None)
+        flow._capture = Mock(side_effect=[frames38, frames39, frames39, frames39])
+        with patch("src.training_flow._goal_words",
+                   side_effect=[self._words38(), self._words39(),
+                                self._words39(), self._words39()]), \
+                patch("src.training_flow._stamina_cost",
+                      side_effect=lambda frame, y: stamina[y]):
+            self.assertEqual(flow._resolve_goal(), ["资金筹集", "实战锻炼", "英雄的道路"])
+        self.assertFalse(flow.goal_material_missing)
+        self.assertIsNone(flow.target)
+        self.assertEqual(session.clicks, [])
+        self.assertEqual(session.keys, [])
+        self.assertEqual(session.scrolls[0], (620.0, 400.0, 12))
+        self.assertTrue(all(count == -1 for _x, _y, count in session.scrolls[1:]))
+
+    def test_resolve_goal_without_a_material_stops_when_only_free_tasks_exist(self):
+        page = [self._w("于采集区获取", 684, 434), self._w("前往", 1523, 435),
+                self._w("大世界击败【狼人】类敌人后获取", 700, 579),
+                self._w("前往", 1523, 579)]
+        flow, session = self._goal_flow(None)
+        flow._capture = Mock(return_value=object())
+        with patch("src.training_flow._goal_words", return_value=page), \
+                patch("src.training_flow._stamina_cost", return_value=False):
+            with self.assertRaises(TrainingSkip) as caught:
+                flow._resolve_goal()
+        self.assertIn("只有不消耗体力的任务", str(caught.exception))
+        self.assertEqual(session.clicks, [])
+        self.assertEqual(session.keys, [])
 
     def test_goto_list_follow_goal_reads_overview_then_opens_the_resolved_category(self):
         clock = _FakeClock()

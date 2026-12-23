@@ -5,9 +5,12 @@ child rows through ``config_type[parent]['sub_configs']``.  The parent picks
 the game's training category, follows the current training goal, or stays at
 ``NOT_SELECTED``; only the matching child row is shown.  For a normal
 category the child value is the dungeon the runner selects in the game's own
-training list.  For ``FOLLOW_GOAL`` the child row picks one of the material
-categories shown on the training-goal overview page, and the runner reads
-that page to find which stamina-consuming dungeon currently supplies it.
+training list.  For ``FOLLOW_GOAL`` the child row optionally narrows the run
+to one of the material categories shown on the training-goal overview page,
+and the runner reads that page to find which stamina-consuming dungeons
+currently supply it.  When no material is specified, or the specified one
+cannot be recognized on the page, the runner farms every stamina-consuming
+dungeon it can read there.
 ``NOT_SELECTED`` is the default and refuses to run so the user always makes
 an explicit choice.
 
@@ -74,13 +77,15 @@ DUNGEON_HELP = (
     "It never buys stamina or changes your team."
 )
 GOAL_HELP = (
-    "跟随培养目标刷取 reads the training-goal overview page and runs every "
-    "stamina-consuming dungeon that currently supplies the chosen material "
-    "category (通用材料, 阅历材料 or 手法钻研材料), rotating through them in the "
-    "order shown on the page. Cards without a stamina cost are skipped, and the "
-    "task stops without spending stamina when the page cannot be read, the "
-    "category has no stamina-consuming dungeon, or a stamina-consuming task is "
-    "not supported."
+    "跟随培养目标刷取 reads the training-goal overview page from the top and runs "
+    "every stamina-consuming dungeon it finds there, rotating through them in page "
+    "order. Choose a material category (通用材料, 阅历材料 or 手法钻研材料) to farm "
+    "only that category; if its header cannot be recognized, the other material "
+    "categories found on the page are farmed instead. Keep 请选择培养目标分类 to "
+    "use every stamina-consuming task on the page. Cards without a stamina cost "
+    "are skipped, and the task stops without spending stamina when the page "
+    "cannot be read, no paid task exists, or a stamina-consuming task is not "
+    "supported."
 )
 
 
@@ -118,7 +123,11 @@ def configure(task):
 
 
 def goal_material(config):
-    """Return the chosen training-goal material category, or None."""
+    """Return the chosen training-goal material category, or None.
+
+    None also covers follow-goal mode with no material specified (the default
+    「请选择培养目标分类」): every stamina-consuming task on the page is used.
+    """
     if config.get(TRAINING_DUNGEON_CATEGORY, NOT_SELECTED) != FOLLOW_GOAL:
         return None
     value = config.get(FOLLOW_GOAL)
@@ -130,13 +139,13 @@ def goal_material(config):
 def selection(config):
     """Return ``("dungeon", name)``, ``("goal", material)`` or None.
 
-    ``None`` means nothing runnable is selected yet.  Follow-goal mode only
-    yields a selection once a material category is chosen.
+    ``None`` means nothing runnable is selected yet.  Follow-goal mode always
+    yields a selection; ``material`` is None when the user did not narrow the
+    run to one material category (请选择培养目标分类).
     """
     category = config.get(TRAINING_DUNGEON_CATEGORY, NOT_SELECTED)
     if category == FOLLOW_GOAL:
-        material = goal_material(config)
-        return ("goal", material) if material else None
+        return ("goal", goal_material(config))
     dungeon = selected(config)
     return ("dungeon", dungeon) if dungeon else None
 

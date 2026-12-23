@@ -23,8 +23,13 @@ from src.pending_charges import (PendingChargeError, PendingChargeLedger,
 from src.task_control import is_task_cancel, task_is_disabled
 from src.training_budget import TrainingBudget, TrainingBudgetError
 from src.training_flow import TrainingFlow, TrainingSkip, TrainingTargetUnavailable
-from src.training_options import GOAL_MATERIALS
+from src.training_options import GOAL_CHOOSE, GOAL_MATERIALS
 from src.training_reader import TRAINING_DUNGEON_OPTIONS, TrainingReader, TrainingReceipt
+
+# Distinguishes "follow-goal with no material category" (an explicit
+# ``goal_material=None`` from the daily task) from a caller that forgot to
+# choose anything before constructing the runner.
+_UNSET_GOAL = object()
 
 
 @dataclass
@@ -88,17 +93,24 @@ class TrainingRunner(DailyRewardsRunner):
     def __init__(self, session, *, mode="until_empty", limit_runs=3, multiplier="auto",
                  unit=30, reserve=0, dungeon=None, combat_timeout=270.0, poll=.20,
                  stability_timeout=8.0, journal=None, skip_unavailable=False,
-                 goal_material=None):
+                 goal_material=_UNSET_GOAL):
         task = getattr(session, "task", None)
         if task is None:
             raise ValueError("TrainingRunner needs a session with a task for input and OCR")
         if dungeon is None:
             # 跟随培养目标刷取：具体副本在运行时从培养目标总览读取。
-            if goal_material not in GOAL_MATERIALS:
+            # 未指定材料分类（「请选择培养目标分类」或 None）时从头扫描整页。
+            if goal_material is _UNSET_GOAL:
+                raise ValueError("Choose a supported training dungeon or training goal category first")
+            if goal_material == GOAL_CHOOSE:
+                goal_material = None
+            if goal_material is not None and goal_material not in GOAL_MATERIALS:
                 raise ValueError("Choose a supported training dungeon or training goal category first")
         elif dungeon not in TRAINING_DUNGEON_OPTIONS:
             raise ValueError("Choose a supported training dungeon first")
         self.selected_dungeon = dungeon
+        # 跟随培养目标模式（dungeon=None）即使未指定材料分类也可以运行。
+        self.follow_goal = dungeon is None
         self.goal_material = goal_material if dungeon is None else None
         # Follow-goal mode may offer several stamina-consuming dungeons under
         # the chosen material; they are resolved on entering the panel and
@@ -141,7 +153,10 @@ class TrainingRunner(DailyRewardsRunner):
         self.selected_dungeon = dungeon
         self.flow.target = dungeon
         self._note(
-            f"跟随培养目标「{self.goal_material}」：按顺序轮换到消耗体力的任务「{dungeon}」")
+            f"跟随培养目标{self._goal_label()}：按顺序轮换到消耗体力的任务「{dungeon}」")
+
+    def _goal_label(self):
+        return f"「{self.goal_material}」" if self.goal_material else "（未指定材料分类）"
 
     def _release(self):
         try:
@@ -373,14 +388,19 @@ class TrainingRunner(DailyRewardsRunner):
                 raise RewardsError(block_reason, code="pending_review")
             self._check()
             list_view = self.flow.goto_list()
-            if self.goal_material:
+            if self.follow_goal:
                 self.selected_dungeon = self.flow.target
                 self.goal_dungeons = list(
                     getattr(self.flow, "goal_dungeons", None) or [self.selected_dungeon])
                 self.report.dungeon = "、".join(self.goal_dungeons)
                 self._note(
-                    f"跟随培养目标「{self.goal_material}」：只刷取消耗体力的任务"
+                    f"跟随培养目标{self._goal_label()}：只刷取消耗体力的任务"
                     f"「{self.report.dungeon}」(free/no-cost tasks are excluded)")
+                if (self.goal_material
+                        and getattr(self.flow, "goal_material_missing", False)):
+                    self._note(
+                        f"培养目标页未识别到「{self.goal_material}」分类，"
+                        "已改用其他分类的消耗体力任务")
             baseline = list_view.energy
             retry_from = None
             in_panel = True
