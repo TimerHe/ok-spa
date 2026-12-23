@@ -996,6 +996,73 @@ class TestHotelVision(unittest.TestCase):
         view = StubView(locs={vision.DOOR_SEARCH: (elite,)})
         self.assertEqual(vision.door_target(view), elite.center)
 
+    def test_grapple_prompt_in_interaction_bar(self):
+        view = StubView(texts={
+            vision.INTERACTION: "钩索", vision.INTERACTION_KEY: "F",
+        })
+        action = vision.grapple_prompt(view)
+        self.assertIsNotNone(action)
+        self.assertEqual((action.kind, action.key), ("press", "f"))
+
+    def test_grapple_prompt_accepts_hook_lock_variant(self):
+        view = StubView(texts={
+            vision.INTERACTION: "钩锁", vision.INTERACTION_KEY: "F",
+        })
+        self.assertIsNotNone(vision.grapple_prompt(view))
+
+    def test_grapple_prompt_requires_f_keycap(self):
+        view = StubView(texts={vision.INTERACTION: "钩索"})
+        self.assertIsNone(vision.grapple_prompt(view))
+
+    def test_grapple_prompt_floating_beside_door(self):
+        hook = OcrWord("钩索", x=1220, y=300, width=60, height=28)
+        fkey = OcrWord("F", x=1180, y=300, width=24, height=28)
+        view = StubView(locs={vision.DOOR_SEARCH: (hook, fkey)})
+        self.assertIsNotNone(vision.grapple_prompt(view))
+        view_no_f = StubView(locs={vision.DOOR_SEARCH: (hook,)})
+        self.assertIsNone(vision.grapple_prompt(view_no_f))
+
+    def test_event_door_target_from_door_text(self):
+        event = OcrWord("随机事件", x=1010, y=300, width=120, height=30)
+        view = StubView(locs={vision.DOOR_SEARCH: (event,)})
+        self.assertEqual(vision.event_door_target(view), event.center)
+        self.assertIsNone(vision.door_target(view))
+
+    def test_event_door_target_is_leftmost_when_several_visible(self):
+        left = OcrWord("随机事件", x=700, y=300, width=120, height=30)
+        right = OcrWord("随机事件", x=1300, y=300, width=120, height=30)
+        view = StubView(locs={vision.DOOR_SEARCH: (right, left)})
+        self.assertEqual(vision.event_door_target(view), left.center)
+
+    def test_door_priority_hook_then_event_then_battle_then_supply(self):
+        hook = StubView(texts={
+            vision.INTERACTION: "钩索", vision.INTERACTION_KEY: "F",
+        })
+        self.assertEqual(vision.door_priority(hook)[0], "hook")
+
+        event = OcrWord("随机事件", x=900, y=300, width=120, height=30)
+        battle = OcrWord("战斗", x=700, y=300, width=80, height=30)
+        supply = OcrWord("补给商店", x=1100, y=300, width=120, height=30)
+        self.assertEqual(
+            vision.door_priority(StubView(
+                locs={vision.DOOR_SEARCH: (event, battle, supply)},
+            ))[0],
+            "event",
+        )
+        self.assertEqual(
+            vision.door_priority(StubView(
+                locs={vision.DOOR_SEARCH: (battle, supply)},
+            ))[0],
+            "battle",
+        )
+        self.assertEqual(
+            vision.door_priority(StubView(
+                locs={vision.DOOR_SEARCH: (supply,)},
+            ))[0],
+            "supply",
+        )
+        self.assertEqual(vision.door_priority(StubView())[0], "none")
+
 
 class FakeSession:
     def __init__(self):
@@ -3497,6 +3564,150 @@ class TestHotelEngine(unittest.TestCase):
         self.assertTrue(result.ok, f"{result.message} actions={session.actions}")
         self.assertIn("已完成希尔伯特旅馆免费流程并退出", result.message)
         self.assertEqual([c[1:] for c in _clicks(session)], [(793, 988)])
+
+    def _room_engine(self, reader):
+        session = FakeSession()
+        engine = HotelEngine(
+            session, reader=reader, hit_factory=lambda f: None,
+        )
+        engine.register_sent = True
+        engine.expected_tier = "I"
+        engine._tier_verified = True
+        engine.last_progress = (1, 3)
+        return session, engine
+
+    @staticmethod
+    def _grapple_room():
+        view = room_view(1, 3, "I", prompt=True, doors=())
+        view.texts[vision.INTERACTION] = "钩索"
+        view.texts[vision.INTERACTION_KEY] = "F"
+        return view
+
+    def test_grapple_prompt_presses_f_before_battle_door(self):
+        hook = self._grapple_room()
+        session, engine = self._room_engine(lambda frame: hook)
+        with patch.object(hotel_engine, "turn_view", side_effect=self.fake_turn):
+            action = engine._next_action(hook, hook.frame)
+        self.assertEqual((action.kind, action.key), ("press", "f"))
+        self.assertEqual(action.label, "使用钩索前往随机事件门")
+
+    def test_grapple_prompt_is_bounded_per_room(self):
+        hook = self._grapple_room()
+        session, engine = self._room_engine(lambda frame: hook)
+        engine._grapple_presses = hotel_engine.MAX_GRAPPLE_PRESSES
+        action = engine._next_action(hook, hook.frame)
+        self.assertEqual(action.kind, "stop")
+        self.assertIn("钩索", action.label)
+
+    def test_grapple_quota_survives_approach_reset_until_room_changes(self):
+        hook = self._grapple_room()
+        session, engine = self._room_engine(lambda frame: hook)
+        engine._grapple_presses = 2
+        engine._grapple_at = 10.0
+        engine._reset_approach()
+        self.assertEqual(engine._grapple_presses, 2)
+        self.assertEqual(engine._grapple_at, 10.0)
+        # Re-observing the same room must not hand out a fresh quota.
+        self.assertTrue(engine._observe_room((1, 3)))
+        self.assertEqual(engine._grapple_presses, 2)
+        # Confirming the next room clears the previous room's latch.
+        self.assertTrue(engine._observe_room((2, 3)))
+        self.assertEqual(engine._grapple_presses, 0)
+        self.assertIsNone(engine._grapple_at)
+
+    def test_grapple_waits_full_response_window_before_stopping(self):
+        hook = self._grapple_room()
+        session, engine = self._room_engine(lambda frame: hook)
+        engine._grapple_presses = hotel_engine.MAX_GRAPPLE_PRESSES
+        engine._grapple_at = 10.0
+        # The third press was just sent: wait for the prompt to clear instead
+        # of stopping on the very next frame.
+        session.time = 11.0
+        action = engine._next_action(hook, hook.frame)
+        self.assertIsNone(action)
+        self.assertTrue(engine._known_wait)
+        # Only after the full response window may it stop.
+        session.time = 10.0 + hotel_engine.RETRY_SECONDS
+        action = engine._next_action(hook, hook.frame)
+        self.assertEqual(action.kind, "stop")
+        self.assertIn("钩索", action.label)
+
+    def test_supply_commit_clears_stale_event_approach(self):
+        session, engine = self._shop_scan_engine()
+        view = self._supply_room()
+        # An event door was selected on an earlier sweep but its label has
+        # since disappeared; the room has not started an approach yet.
+        engine._approach_event = True
+        engine._shop_scan_started_at = 0.0
+        session.time = hotel_engine.SHOP_SCAN_SECONDS
+        action = engine._next_action(view, view.frame)
+        self.assertEqual((action.kind, action.key), ("walk", "w"))
+        self.assertTrue(engine._approach_supply)
+        self.assertFalse(engine._approach_event)
+
+    def test_event_door_outranks_battle_door(self):
+        event = OcrWord("随机事件", x=1000, y=300, width=120, height=30)
+        battle = OcrWord("战斗", x=700, y=300, width=80, height=30)
+        view = room_view(1, 3, "I", prompt=True, doors=())
+        view.locs[vision.DOOR_SEARCH] = (event, battle)
+        session, engine = self._room_engine(lambda frame: view)
+        with patch.object(hotel_engine, "turn_view", side_effect=self.fake_turn):
+            action = engine._next_action(view, view.frame)
+        self.assertIn("right", action.key)
+        self.assertIn("随机事件门", action.label)
+        self.assertTrue(engine._approach_event)
+
+    def test_event_door_aligned_walks_toward_event_door(self):
+        event = OcrWord("随机事件", x=vision.DOOR_AIM_X - 60, y=300,
+                        width=120, height=30)
+        view = room_view(1, 3, "I", prompt=True, doors=())
+        view.locs[vision.DOOR_SEARCH] = (event,)
+        session, engine = self._room_engine(lambda frame: view)
+        engine._approach_started_at = 0.0
+        engine._approach_room = (1, 3)
+        engine._approach_event = True
+        action = engine._next_action(view, view.frame)
+        self.assertEqual((action.kind, action.key), ("walk", "w"))
+        self.assertIn("随机事件门", action.label)
+
+    def test_event_door_with_grapple_prompt_presses_f(self):
+        event = OcrWord("随机事件", x=vision.DOOR_AIM_X - 60, y=300,
+                        width=120, height=30)
+        view = room_view(1, 3, "I", prompt=True, doors=())
+        view.locs[vision.DOOR_SEARCH] = (event,)
+        view.texts[vision.INTERACTION] = "钩索"
+        view.texts[vision.INTERACTION_KEY] = "F"
+        session, engine = self._room_engine(lambda frame: view)
+        action = engine._next_action(view, view.frame)
+        self.assertEqual((action.kind, action.key), ("press", "f"))
+
+    def test_walk_releases_w_when_grapple_prompt_appears(self):
+        session = FakeSession()
+        counter = {"n": 0}
+
+        def reader(frame):
+            counter["n"] += 1
+            if counter["n"] <= 2:
+                return room_view(1, 3, "I", doors=(vision.DOOR_AIM_X,))
+            hook = room_view(1, 3, "I", prompt=True, doors=())
+            hook.texts[vision.INTERACTION] = "钩索"
+            hook.texts[vision.INTERACTION_KEY] = "F"
+            return hook
+
+        engine = HotelEngine(
+            session, reader=reader, hit_factory=lambda f: None,
+        )
+        engine.register_sent = True
+        engine.expected_tier = "I"
+        engine._tier_verified = True
+        engine.last_progress = (1, 3)
+        result = engine.run()
+        # The walk released W on the first grapple-prompt poll, not after the
+        # full 4s hold, and the next action pressed F.
+        self.assertIn(("down", "w"), session.actions)
+        self.assertIn(("up", "w"), session.actions)
+        self.assertIn(("press", "f"), session.actions)
+        self.assertFalse(result.ok)
 
 
 class FakeCombatSession:

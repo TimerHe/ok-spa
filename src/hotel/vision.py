@@ -145,13 +145,21 @@ _DOOR_NAMES = frozenset({
     "战斗首领",
 })
 _SUPPLY_DOOR_NAMES = frozenset({"补给商店", "补给店"})
+# Grapple-hook door and random-event door recognition.  In later rooms the
+# door type is painted on the door itself ("随机事件") and reached by pressing
+# F on the "钩索" grapple prompt.  These use separate helpers so the existing
+# battle/supply door selection keeps its conservative behaviour while the
+# engine can prioritise: grapple prompt > random-event door > battle door >
+# supply shop.
+_HOOK_NAMES = frozenset({"钩索", "钩锁"})
+_EVENT_DOOR_NAMES = frozenset({"随机事件", "随机事"})
 _DOOR_TEMPLATE_DIR = Path(__file__).resolve().parents[2] / "assets" / "hotel"
 _DOOR_TEMPLATE_NAMES = ("door_battle.png", "door_elite.png")
 _DOOR_TEMPLATE_SCALES = (0.85, 1.0, 1.15, 1.3, 1.45, 1.6, 1.75)
 _DOOR_TEMPLATE_THRESHOLD = 0.78
 _DOOR_TEMPLATE_FACTOR = 0.5
 _FOREIGN_DOOR_WORDS = (
-    "商店", "休息", "恢复", "治疗", "事件", "纪念品", "重塑",
+    "商店", "休息", "恢复", "治疗", "事件", "纪念品", "重塑", "钩索", "钩锁",
 )
 
 
@@ -649,6 +657,85 @@ def door_choice_details(
         supply[0] if supply else None,
         labeled,
     )
+
+
+def grapple_prompt(view: FrameView) -> HotelAction | None:
+    """Recognise the "F 钩索" prompt that grapples toward the next door.
+
+    The prompt can appear either in the lower interaction bar or floating
+    beside the door anchor.  Require an F keycap together with the 钩索/钩锁
+    label so a stray word never sends an F press.
+    """
+    interaction = _clean(view.text(INTERACTION, scale=view.text_scale))
+    key = view.text(INTERACTION_KEY, scale=view.text_scale)
+    if key == "F" and any(name in interaction for name in _HOOK_NAMES):
+        return HotelAction("press", "使用钩索", key="f")
+    for box in (DOOR_SEARCH, DOOR_SEARCH_NARROW):
+        words = view.locate(box, scale=view.door_scale)
+        hooks = [
+            word for word in words
+            if any(name in _door_key(word.text) for name in _HOOK_NAMES)
+            and 400 <= word.center[0] <= 1780
+            and 60 <= word.y <= 440
+        ]
+        if not hooks:
+            continue
+        f_keys = [
+            word for word in words
+            if "F" in word.text.upper() and 60 <= word.y <= 440
+        ]
+        if any(
+            abs(fk.center[0] - hook.center[0]) <= 160
+            and abs(fk.center[1] - hook.center[1]) <= 80
+            for fk in f_keys for hook in hooks
+        ):
+            return HotelAction("press", "使用钩索", key="f")
+    return None
+
+
+def event_door_target(view: FrameView) -> tuple[int, int] | None:
+    """Return the centre of a door labelled with random-event text."""
+    targets: list[tuple[int, int]] = []
+    for box in (DOOR_SEARCH, DOOR_SEARCH_NARROW):
+        words = view.locate(box, scale=view.door_scale)
+        for word in words:
+            key = _door_key(word.text)
+            if not any(name in key for name in _EVENT_DOOR_NAMES):
+                continue
+            x, y = word.center
+            if not (20 <= word.width <= 160 and 10 <= word.height <= 60):
+                continue
+            if not (400 <= x <= 1780 and 60 <= word.y <= 440):
+                continue
+            if not any(
+                abs(x - ux) <= 12 and abs(y - uy) <= 15 for ux, uy in targets
+            ):
+                targets.append((x, y))
+        if targets:
+            break
+    targets.sort(key=lambda point: (point[0], point[1]))
+    return targets[0] if targets else None
+
+
+def door_priority(view: FrameView) -> tuple[str, tuple[int, int] | None, bool]:
+    """Choose the next door cue in priority order.
+
+    Returns ``(kind, target, labeled)`` where ``kind`` is one of ``"hook"``,
+    ``"event"``, ``"battle"``, ``"supply"`` or ``"none"``.  The grapple prompt
+    takes precedence over every door label, followed by a random-event door,
+    then a battle door, then the supply-shop fallback.
+    """
+    if grapple_prompt(view) is not None:
+        return ("hook", None, True)
+    event = event_door_target(view)
+    if event is not None:
+        return ("event", event, True)
+    battle, supply, labeled = _door_groups(view)
+    if battle:
+        return ("battle", battle[0], labeled)
+    if supply:
+        return ("supply", supply[0], labeled)
+    return ("none", None, False)
 
 
 def _door_targets(
