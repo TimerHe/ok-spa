@@ -1,6 +1,0 @@
-# CodeRabbit 已停用：仓库不再使用 CodeRabbit 审查，PR 改由维护者的定时审核任务负责。
-# 保留这份最小配置，只为在 GitHub App 卸载前关闭自动审查，避免它按默认配置继续在 PR 下评论。
-version: 3
-reviews:
-  auto_review:
-    enabled: false
