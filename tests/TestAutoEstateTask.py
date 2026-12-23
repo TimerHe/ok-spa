@@ -4,6 +4,8 @@ from unittest.mock import Mock, patch
 from ok.core.translation import get_translations
 from ok.task.exceptions import TaskDisabledException
 from src.estate import ESTATE, INCOME, EstateAction, EstateReading, EstateRun, EstateView
+from src import keybindings
+from src.input_timing import KEY_HOLD_SECONDS
 from src.tasks.AutoEstateTask import AutoEstateTask
 
 
@@ -51,6 +53,23 @@ class TestAutoEstateTask(unittest.TestCase):
         self.assertIsNotNone(task.validate_config("Loading Timeout (s)", True))
         self.assertIsNotNone(task.validate_config("Loading Timeout (s)", "60"))
         self.assertIsNone(task.validate_config("unknown", "ignored"))
+
+    def test_back_key_is_held_long_enough_for_the_game_to_sample_it(self):
+        """Esc must outlive a frame of the game's render loop (issue #44).
+
+        ok's ``send_key`` default is 20 ms, which the game can miss entirely
+        while it is busy; the estate menu then never opened and the step timed
+        out after 60 s.
+        """
+        task = self.make_task()
+        task._send(EstateAction("key", "esc", None, ESTATE))
+        task.send_key.assert_called_once_with(
+            keybindings.key_for("back"),
+            down_time=KEY_HOLD_SECONDS,
+            after_sleep=0.35,
+        )
+        self.assertGreaterEqual(KEY_HOLD_SECONDS, 0.15)
+        self.assertGreaterEqual(KEY_HOLD_SECONDS, 10 * 0.02)
 
     def test_compiled_task_list_translation(self):
         task = self.make_task()

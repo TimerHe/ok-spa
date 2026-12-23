@@ -32,6 +32,7 @@ from src.click_timing import (
 from src.daily_rewards_reader import (HEIGHT, PASS, WIDTH, RewardsReader,
                                       gray, normalize_frame)
 from src.estate import HOME
+from src.input_timing import KEY_HOLD_SECONDS
 from src.runtime_clock import active_monotonic, wait_while_paused
 from src.task_control import is_task_cancel, task_is_disabled
 from src.frame_geometry import geometry_of, map_reference_point
@@ -83,6 +84,9 @@ class TaskRewardsSession:
     CLICK_HOVER_SECONDS = REWARD_CLICK_HOVER_SECONDS
     CLICK_HOLD_SECONDS = REWARD_CLICK_HOLD_SECONDS
     CLICK_AFTER_SLEEP = REWARD_CLICK_AFTER_SLEEP
+    # F and Esc are single decisions: a press the game never samples costs a
+    # whole step, so they are held far longer than ok's 20 ms default.
+    KEY_HOLD_SECONDS = KEY_HOLD_SECONDS
 
     def __init__(self, task):
         self.task = task
@@ -102,7 +106,7 @@ class TaskRewardsSession:
                                  after_sleep=self.CLICK_AFTER_SLEEP)
 
     def press(self, key):
-        self.task.send_key(key, after_sleep=0.35)
+        self.task.send_key(key, down_time=self.KEY_HOLD_SECONDS, after_sleep=0.35)
 
     def scroll(self, x, y, count):
         sx, sy = map_reference_point(x, y, (WIDTH, HEIGHT), self._frame_geometry)
