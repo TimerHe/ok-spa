@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 
 try:  # imported as ``src.cardgame.pilot``
-    from . import es_play, planner
+    from . import decision
     from .errors import CardGameExit
     from .shared import (
         DISC_BTN,
@@ -29,7 +29,7 @@ try:  # imported as ``src.cardgame.pilot``
         hand_size,
     )
 except ImportError:  # pragma: no cover - direct script-style import
-    import planner  # type: ignore
+    import decision  # type: ignore
     from errors import CardGameExit  # type: ignore
     from shared import (  # type: ignore
         DISC_BTN,
@@ -256,14 +256,21 @@ class CardGamePilot:
         st["last_play"] = st.get("plays") == 1
         st.setdefault("targets", {}).setdefault(total_rounds, {})[round_no] = opp
 
-        if st.get("balance_round") != rnd:
-            money = r._money()
-            st["money"] = money if money is not None and 0 <= money <= 150 else None
-            st["balance_round"] = rnd
         if getattr(r, "experimental_strategy", False):
-            action, idx, best = es_play.choose(cards, st, opp - me)
+            # Upstream E_s records the enhanced-only hand/money baseline.
+            if st.get("balance_round") != rnd:
+                money = r._money()
+                st["money"] = money if money is not None and 0 <= money <= 150 else None
+                st["balance_round"] = rnd
+            if not st.get("seen"):
+                st["base_hand"] = max(
+                    1, len(cards) - sum(k.get("name") == "特权" for k in st.get("knowers", []))
+                )
+                st["max_plays"] = st.get("plays")
+            action, idx, best = decision.choose_play(cards, st, opp - me, enhanced=True)
         else:
-            action, idx, best = planner.choose(cards, st, opp - me)
+            # Silver GUI/default: verified selection plus the classic planner.
+            action, idx, best = decision.choose_play(cards, st, opp - me)
         check_action(action, idx, len(cards), st["disc"])
         r._log(rnd, me, "/", opp, "出弃", st["plays"], st["disc"], " ".join(cards), best["牌型"], best["分数"], action, idx)
         # Never act on a number/hand that changed while we were planning.

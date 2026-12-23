@@ -5,6 +5,10 @@ runner/recognition/strategy tests live in the other TestCard*.py modules.
 """
 from __future__ import annotations
 
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -165,9 +169,17 @@ class TestAutoCardGameTask(unittest.TestCase):
         task.log_warning = Mock()
         return task
 
-    def test_config_is_opt_in_and_validated(self):
+    def test_silver_defaults_enable_automatic_claiming_and_are_validated(self):
         task = self.make_task()
-        self.assertIs(task.default_config["Claim Rewards"], False)
+        self.assertIs(task.default_config["Claim Rewards"], True)
+        self.assertEqual(task.default_config["Reward Claim Limit"], 99)
+        self.assertIs(task.default_config["Use E_s Strategy"], False)
+        self.assertIs(task.default_config["Allow Selling Knowers"], False)
+        self.assertIs(task.default_config["Kurati Flush Strategy"], False)
+        self.assertIs(task.default_config["Stop After One Character"], False)
+        self.assertIsNone(task.validate_config("Reward Claim Limit", 99))
+        self.assertIsNotNone(task.validate_config("Reward Claim Limit", 100))
+        self.assertIsNotNone(task.validate_config("Reward Claim Limit", True))
         self.assertIsNone(task.validate_config("Claim Rewards", True))
         self.assertIsNone(task.validate_config("Claim Rewards", False))
         self.assertIsNotNone(task.validate_config("Claim Rewards", 1))
@@ -176,8 +188,13 @@ class TestAutoCardGameTask(unittest.TestCase):
         for text in (task.name, task.description, task.default_config["Claim Rewards"],
                      *task.config_description.values()):
             self.assertNotIn(text, ("", " "))
+        self.assertIn("enabled by default", task.description)
+        self.assertIn("5 travel passes", task.description)
+        self.assertIn("Enabled by default", task.config_description["Claim Rewards"])
+        self.assertIn("5 travel passes", task.config_description["Claim Rewards"])
+        self.assertIn("cannot be verified", task.config_description["Claim Rewards"])
 
-    def test_runs_campaign_with_rewards_disabled_by_default(self):
+    def test_runs_campaign_with_rewards_enabled_by_default(self):
         task = self.make_task()
         session = object()
         with patch("src.tasks.AutoCardGameTask.CardSession", return_value=session) as session_cls, \
@@ -187,12 +204,105 @@ class TestAutoCardGameTask(unittest.TestCase):
             self.assertTrue(task.run())
         session_cls.assert_called_once_with(task)
         nav_cls.assert_called_once_with("vine", session)
-        runner_cls.assert_called_once_with(session, rewards=False, mode="campaign")
+        runner_cls.assert_called_once_with(session, rewards=True, mode="campaign")
         runner_cls.return_value.run.assert_called_once_with()
         message = task.info_set.call_args.args[1]
         self.assertIn("finished", message)
         task.log_info.assert_called_once_with(message, notify=True)
         task.log_warning.assert_not_called()
+
+    def test_explicit_reward_opt_out_keeps_both_flags_effective(self):
+        task = self.make_task()
+        task.config["Claim Rewards"] = False
+        with patch("src.tasks.AutoCardGameTask.CardSession"), \
+                patch("src.tasks.AutoCardGameTask.ensure_ready"), \
+                patch("src.tasks.AutoCardGameTask.CardGameRunner") as runner_cls:
+            runner_cls.return_value.run.return_value = "all_cleared"
+            self.assertTrue(task.run())
+        self.assertIs(runner_cls.call_args.kwargs["rewards"], False)
+
+    def test_zero_reward_limit_keeps_claiming_enabled_but_skips_rewards(self):
+        task = self.make_task()
+        task.config["Reward Claim Limit"] = 0
+        with patch("src.tasks.AutoCardGameTask.CardSession"), \
+                patch("src.tasks.AutoCardGameTask.ensure_ready"), \
+                patch("src.tasks.AutoCardGameTask.CardGameRunner") as runner_cls:
+            runner_cls.return_value.run.return_value = "all_cleared"
+            self.assertTrue(task.run())
+        self.assertIs(runner_cls.call_args.kwargs["rewards"], False)
+
+    def load_with_disk_config(self, raw=None):
+        """Load through the real ok-script Config, in an isolated cwd."""
+        with TemporaryDirectory() as tmp:
+            old_cwd = os.getcwd()
+            os.chdir(tmp)
+            try:
+                config_dir = Path("configs")
+                config_dir.mkdir()
+                if raw is not None:
+                    (config_dir / "AutoCardGameTask.json").write_text(
+                        json.dumps(raw), encoding="utf-8")
+                task = AutoCardGameTask(Mock(), None)
+                task.load_config()
+                saved = json.loads(
+                    (config_dir / "AutoCardGameTask.json").read_text(encoding="utf-8"))
+                return task, saved
+            finally:
+                os.chdir(old_cwd)
+
+    def test_new_install_uses_new_defaults_without_legacy_notice(self):
+        task, saved = self.load_with_disk_config()
+        self.assertIs(task.config["Claim Rewards"], True)
+        self.assertEqual(task.config["Reward Claim Limit"], 99)
+        self.assertIs(task.config["Use E_s Strategy"], False)
+        self.assertEqual(task.config["_cardgame_config_version"], 1)
+        self.assertIs(saved["Claim Rewards"], True)
+        self.assertEqual(saved["Reward Claim Limit"], 99)
+        self.assertFalse(getattr(task, "first_run_alert", ""))
+
+    def test_legacy_settings_are_preserved_and_upgrade_is_explained(self):
+        legacy = {
+            "Claim Rewards": False,
+            "Reward Claim Limit": 2,
+            "Use E_s Strategy": True,
+            "Allow Selling Knowers": True,
+            "Kurati Flush Strategy": True,
+            "Stop After One Character": True,
+        }
+        task, saved = self.load_with_disk_config(legacy)
+        for key, value in legacy.items():
+            self.assertEqual(saved[key], value, key)
+            self.assertEqual(task.config[key], value, key)
+        self.assertEqual(saved["_cardgame_config_version"], 1)
+        notice = task.first_run_alert
+        self.assertIn("existing reward settings were kept unchanged", notice)
+        self.assertIn("5 travel passes", notice)
+        self.assertIn("up to 99", notice)
+
+        # Reloading the migrated file is not an upgrade and does not nag again.
+        migrated, _ = self.load_with_disk_config(saved)
+        self.assertFalse(getattr(migrated, "first_run_alert", ""))
+        self.assertEqual(migrated.config["Reward Claim Limit"], 2)
+        self.assertIs(migrated.config["Claim Rewards"], False)
+
+    def test_legacy_missing_or_invalid_reward_keys_fall_back_to_old_safe_defaults(self):
+        for raw in ({"Reward Claim Limit": 3},
+                    {"Claim Rewards": True},
+                    {"Claim Rewards": 1, "Reward Claim Limit": True},
+                    {"Claim Rewards": "yes", "Reward Claim Limit": 100},
+                    {"Claim Rewards": False, "Reward Claim Limit": -1}):
+            with self.subTest(raw=raw):
+                task, saved = self.load_with_disk_config(raw)
+                self.assertIsNone(task.validate_config(
+                    "Claim Rewards", task.config["Claim Rewards"]))
+                self.assertIsNone(task.validate_config(
+                    "Reward Claim Limit", task.config["Reward Claim Limit"]))
+                self.assertEqual(saved["Reward Claim Limit"], raw.get("Reward Claim Limit")
+                                 if type(raw.get("Reward Claim Limit")) is int
+                                 and 0 <= raw["Reward Claim Limit"] <= 99 else 0)
+                self.assertIs(saved["Claim Rewards"], raw["Claim Rewards"]
+                              if type(raw.get("Claim Rewards")) is bool else False)
+                self.assertTrue(task.first_run_alert)
 
     def test_advanced_card_options_are_opt_in_and_forwarded_only_when_enabled(self):
         task = self.make_task()
