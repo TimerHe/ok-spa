@@ -32,6 +32,7 @@ from src.config_options import (
     game_launch_option,
 )
 from src.mcp_context import is_mcp_execution
+from src import startup_recovery
 
 logger = Logger.get_logger(__name__)
 
@@ -140,6 +141,14 @@ _launch_reporter: ContextVar = ContextVar('quick_launch_launch_reporter', defaul
 # started the launcher (a reused launcher belongs to the user).
 _active_launch: dict = {'launcher_pid': None, 'launcher_owned': False}
 
+# A start callback publishes its receipt only to the caller that installed
+# this context.  This keeps the public return value of the historical launch
+# helper (the launcher hwnd) unchanged while giving startup ownership and
+# hot-update recovery unambiguous evidence about whether this process clicked.
+_launch_receipt_sink: ContextVar = ContextVar('quick_launch_receipt_sink', default=None)
+_launch_mutex = threading.Lock()
+_start_mutex = threading.Lock()
+
 
 def _report_launch_progress(phase: str, message: str, remaining: float | None = None) -> None:
     reporter = _launch_reporter.get()
@@ -200,6 +209,21 @@ class LauncherButton:
         return (self.left + self.right) // 2, (self.top + self.bottom) // 2
 
 
+@dataclass(frozen=True)
+class GameLaunchReceipt:
+    """Evidence from one completed official-launcher request.
+
+    ``clicked`` is true only when this request sent the start-button click.
+    ``new_pids`` are identities that appeared after that click; a process the
+    launcher merely reported as already running is never owned by this app.
+    """
+
+    window: int
+    clicked: bool
+    baseline_pids: frozenset[int]
+    new_pids: tuple[int, ...]
+
+
 def running_game_exe() -> str | None:
     """Return the Shipping exe path of an already running game, if any."""
     try:
@@ -239,7 +263,7 @@ def _game_process_ids() -> set[int]:
     return pids
 
 
-def find_game_window() -> int:
+def find_game_window(pid: int | None = None) -> int:
     """Return the game's real Unreal window even when it is minimized or hidden.
 
     A running Shipping process can own hidden helper/message windows (for
@@ -251,6 +275,8 @@ def find_game_window() -> int:
     if os.name != 'nt':
         return 0
     pids = _game_process_ids()
+    if pid is not None:
+        pids &= {int(pid)}
     if not pids:
         return 0
     try:
@@ -1176,7 +1202,24 @@ def _wait_for_game_process(timeout: float | None = None, existing_pids: set[int]
         time.sleep(LAUNCH_CONFIRM_POLL_INTERVAL)
 
 
+def launch_via_official_launcher_details(
+        device: dict | None = None, launcher_exe: str | None = None) -> GameLaunchReceipt:
+    """Run one launcher request and return evidence; reject concurrent starts."""
+    if not _launch_mutex.acquire(blocking=False):
+        raise QuickLaunchError('已有游戏启动流程正在进行，已拒绝并发重复启动')
+    try:
+        return _launch_via_official_launcher_locked(device=device, launcher_exe=launcher_exe)
+    finally:
+        _launch_mutex.release()
+
+
 def launch_via_official_launcher(device: dict | None = None, launcher_exe: str | None = None) -> int:
+    """Compatibility wrapper: return the official launcher hwnd, as before."""
+    return launch_via_official_launcher_details(device=device, launcher_exe=launcher_exe).window
+
+
+def _launch_via_official_launcher_locked(
+        device: dict | None = None, launcher_exe: str | None = None) -> GameLaunchReceipt:
     """Start the official launcher if needed, click 开始游戏, and confirm the game process.
 
     ``launcher_exe`` lets the child-session launch helper use the path that was
@@ -1223,11 +1266,48 @@ def launch_via_official_launcher(device: dict | None = None, launcher_exe: str |
             '官方启动器显示「游戏运行中」，但没有找到游戏窗口。'
             '可能存在残留的游戏进程，请关闭后重试。')
     logger.info('Silver Palace was started through the official launcher')
-    return hwnd
+    new_pids = tuple(sorted(_game_process_ids() - existing_game_pids)) if clicked else ()
+    receipt = GameLaunchReceipt(
+        window=int(hwnd),
+        clicked=bool(clicked),
+        baseline_pids=frozenset(existing_game_pids),
+        new_pids=new_pids,
+    )
+    sink = _launch_receipt_sink.get()
+    if sink is not None:
+        sink.append(receipt)
+    return receipt
 
 
 def _launch_for_device(controller, device):
     launch_via_official_launcher(device)
+
+
+def _launch_for_device_with_receipt(controller, device):
+    """Return this request's receipt, or None when a legacy wrapper was used."""
+    receipts: list[GameLaunchReceipt] = []
+    token = _launch_receipt_sink.set(receipts)
+    try:
+        _launch_for_device(controller, device)
+    finally:
+        _launch_receipt_sink.reset(token)
+    return receipts[-1] if receipts else None
+
+
+def _startup_recovery_ops(executor, device=None, launcher_exe=None):
+    """Bind launcher-owned callbacks for the startup recovery policy."""
+    return startup_recovery.StartupRecoveryOps(
+        executor,
+        device,
+        launcher_exe=launcher_exe,
+        raise_if_cancelled=_raise_if_cancelled,
+        launch_cancelled=_LaunchCancelled,
+        game_process_ids=_game_process_ids,
+        find_game_window=find_game_window,
+        activate_window=_activate_window,
+        launch_fallback=launch_via_official_launcher_details,
+        confirm_poll_interval=LAUNCH_CONFIRM_POLL_INTERVAL,
+    )
 
 
 def _restore_running_game(grace: float | None = None) -> str:
@@ -1325,6 +1405,7 @@ def install_game_launch(controller):
         with _cancellation_scope(controller):
             try:
                 _raise_if_cancelled()
+                launch_receipt = None
                 # The top-right run switch calls start() without a task. When the
                 # game is not connected, pressing that switch is an explicit request
                 # to launch it; do not skip the official launcher just because no
@@ -1336,9 +1417,9 @@ def install_game_launch(controller):
                     # A stale process without a real UnrealWindow must not stop the
                     # official launcher from being opened either.
                     if _restore_running_game() != 'restored':
-                        _launch_for_device(controller, device)
+                        launch_receipt = _launch_for_device_with_receipt(controller, device)
                 else:
-                    _launch_for_device(controller, device)
+                    launch_receipt = _launch_for_device_with_receipt(controller, device)
             except _LaunchCancelled:
                 # controller._cancelled() has already finished the run bar's
                 # starting state and logged the cancellation.
@@ -1360,11 +1441,48 @@ def install_game_launch(controller):
                 logger.error(message)
                 communicate.starting_emulator.emit(True, message, 0)
                 return False
+            launch_pid = None
             if not controller._wait_until_started_window_stable():
                 return False
-            if not controller._wait_until_device_ready():
+            if launch_receipt is not None and launch_receipt.clicked:
+                from src.hot_update import HotUpdateCancelled
+
+                with _cancellation_scope(controller):
+                    try:
+                        executor = getattr(og, 'executor', None)
+                        recovery = startup_recovery.run_startup_hot_update(
+                            executor, device, ops=_startup_recovery_ops(executor, device))
+                    except HotUpdateCancelled:
+                        logger.info('official launcher start cancelled while recovering hot update')
+                        return False
+                    except Exception as e:
+                        logger.error(f'startup hot update recovery failed: {e}', e)
+                        communicate.starting_emulator.emit(True, f'启动游戏失败：热更新恢复失败：{e}', 0)
+                        return False
+                if recovery.recovered:
+                    if not recovery.new_pid:
+                        message = '热更新恢复后无法确认新游戏进程，已停止本次启动流程。'
+                        logger.error(message)
+                        communicate.starting_emulator.emit(True, message, 0)
+                        return False
+                    if not controller._wait_until_started_window_stable():
+                        return False
+                    if not controller._wait_until_device_ready():
+                        return False
+                    launch_pid = recovery.new_pid
+                elif not controller._wait_until_device_ready():
+                    return False
+                else:
+                    if len(launch_receipt.new_pids) == 1:
+                        launch_pid = launch_receipt.new_pids[0]
+            elif not controller._wait_until_device_ready():
                 return False
             controller.resize_to_requested_size()
+            if launch_pid is not None:
+                from src.game_process_lease import remember_game_lease
+                lease = remember_game_lease(launch_pid)
+                if lease is None:
+                    logger.warning(f'could not remember the launched game process lease for pid {launch_pid}')
             # The game may stop at the login screen ("CLICK TO START"). Handle
             # it here, while the start sequence is still waiting and before a
             # onetime task is enabled and starves the Auto Login trigger.
@@ -1373,5 +1491,16 @@ def install_game_launch(controller):
             communicate.starting_emulator.emit(True, None, 0)
             return True
 
-    controller.start_device = start_device
-    return start_device
+    def start_device_serialized(initial_refresh_done=False):
+        if not _start_mutex.acquire(blocking=False):
+            message = '已有游戏启动流程正在进行，已拒绝并发重复启动。'
+            logger.warning(message)
+            communicate.starting_emulator.emit(True, message, 0)
+            return False
+        try:
+            return start_device(initial_refresh_done=initial_refresh_done)
+        finally:
+            _start_mutex.release()
+
+    controller.start_device = start_device_serialized
+    return start_device_serialized

@@ -356,6 +356,10 @@ PR 完整解决某个 issue 时，请在 PR 描述里写 `Closes #N`；`Fixes #N
 
 `.github/workflows/issue_closing_reminder.yml` 会在 PR 描述（`opened` / `reopened` / `edited` / `ready_for_review`）引用了本仓库仍打开的 issue、却没有用关闭关键词覆盖它时，在该 PR 上维护一条中文提醒评论（同一 PR 只保留一条）；把描述改成 `Closes #N` 后提醒会自动更新或删除。它只处理目标分支为默认分支且非草稿的 PR，以 `pull_request_target` 触发并显式 checkout 默认分支，只执行默认分支上的 `tools/issue_link_reminder.py`，不读取或执行 PR 分支的代码；公开仓库需要把该工作流加入上述 Actions policy 的允许路径。
 
+## 冷启动热更新恢复
+
+点击官方启动器「开始游戏」后，冷启动恢复会短暂观察热更新提示。策略集中在 `src/hot_update.py::recover_hot_update`：单飞、拒绝歧义或无法确认的目标、最多两次前台确认点击、旧进程未退出绝不接受重启、最多一次有界补拉起。`src/startup_recovery.py` 负责短宽限内的轮询并通过回调注入启动器操作，避免与 `src/quick_launch.py` 形成循环导入；启动器点击与游戏窗口确认复用 `src/compat/ok_script/screen_click.py` 和 `launcher_click.py` 的前台校验，不提供后台输入回退。`src/game_process_lease.py` 用 PID、创建时间和可执行文件记录本进程实际点击并成功就绪的游戏；未知存活状态不得当作旧进程已退出。`src/compat/ok_script/startup_ocr.py` 只读取公共 executor 的下一帧和默认 OCR 引擎，采集或解析失败时按未确认处理。离线单测使用模拟进程、窗口、时钟与输入，不代表真机或打包宿主验证。
+
 ## 提交前检查
 
 确认 `git status` 只包含预期的源码、测试、文案和文档修改，不提交运行产物或个人配置。运行 `tools/check.py` 或上面的三项独立检查，并确认中文和英文用户文档内容一致。许可证全文见 [`LICENSE`](https://github.com/yiboTvT/ok-spa/blob/main/LICENSE)，第三方来源和原始许可见 [`third_party/`](https://github.com/yiboTvT/ok-spa/tree/main/third_party)。
