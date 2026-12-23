@@ -65,6 +65,9 @@ jobs:
           PR_REVIEWER__REQUIRE_SECURITY_REVIEW: "true"
           PR_REVIEWER__ENABLE_REVIEW_LABELS_SECURITY: "false"
           PR_REVIEWER__ENABLE_REVIEW_LABELS_EFFORT: "false"
+          PR_REVIEWER__REVIEW_HEADING: "AI 初审（PR-Agent，仅供参考）"
+          PR_REVIEWER__FINAL_UPDATE_MESSAGE: "false"
+          PR_REVIEWER__ENABLE_INTRO_TEXT: "false"
           PR_REVIEWER__EXTRA_INSTRUCTIONS: |
             这是一次「初审」：只做低成本的第一轮把关。不要给出正式的批准/拒绝结论，也不要投 approve / request-changes。
             请用简体中文写评语。
