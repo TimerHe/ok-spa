@@ -1,0 +1,77 @@
+name: AI 初审 (PR-Agent)
+
+# 低成本的 PR 初审：每次向 PR 推送新提交时自动跑一次，只留一条可更新的汇总评论。
+# - 只评论，不投 approve / request-changes，不刷行内评论，不改 PR 分支，也不执行 PR 中的代码；
+#   正式结论与合并判断由维护者（或定时深审任务）负责。
+# - 用 pull_request_target 才能在 fork PR 上读取仓库 Secrets；该事件运行的是 main 上的本工作流，
+#   PR-Agent 只通过 GitHub API 读取 diff，全程没有 actions/checkout。
+# - 需要仓库 Secret `DEEPSEEK_API_KEY`（Settings -> Secrets and variables -> Actions）；
+#   未配置时“检查模型密钥”步骤只给警告并跳过评审，不会让 PR 变红。
+# - 说明见 docs/development.md「PR 的 AI 初审」；改模型/提示词改下面的 CONFIG__MODEL、
+#   PR_REVIEWER__EXTRA_INSTRUCTIONS 等环境变量即可。
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: pr-agent-first-pass-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  first-pass:
+    if: github.event.pull_request.draft == false && github.event.sender.type != 'Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 检查模型密钥
+        id: key
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          if [ -n "$DEEPSEEK_API_KEY" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=AI 初审已跳过::未配置仓库 Secret DEEPSEEK_API_KEY，跳过 PR-Agent 初审。"
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: PR-Agent 初审
+        if: steps.key.outputs.available == 'true'
+        uses: The-PR-Agent/pr-agent@e34269a5faca6de7c5ef29b0a8eee417ee3019d0 # v0.51.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEEPSEEK__KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          CONFIG__MODEL: deepseek/deepseek-v4-flash
+          CONFIG__FALLBACK_MODELS: "[]"
+          CONFIG__ENABLE_AUTO_APPROVAL: "false"
+          GITHUB_ACTION_CONFIG__AUTO_REVIEW: "true"
+          GITHUB_ACTION_CONFIG__AUTO_DESCRIBE: "false"
+          GITHUB_ACTION_CONFIG__AUTO_IMPROVE: "false"
+          GITHUB_ACTION_CONFIG__PR_ACTIONS: '["opened", "reopened", "synchronize", "ready_for_review"]'
+          PR_REVIEWER__PERSISTENT_COMMENT: "true"
+          PR_REVIEWER__INLINE_KEY_ISSUES: "false"
+          PR_REVIEWER__REQUIRE_ESTIMATE_EFFORT_TO_REVIEW: "false"
+          PR_REVIEWER__REQUIRE_TICKET_ANALYSIS_REVIEW: "false"
+          PR_REVIEWER__REQUIRE_TESTS_REVIEW: "true"
+          PR_REVIEWER__REQUIRE_SECURITY_REVIEW: "true"
+          PR_REVIEWER__ENABLE_REVIEW_LABELS_SECURITY: "false"
+          PR_REVIEWER__ENABLE_REVIEW_LABELS_EFFORT: "false"
+          PR_REVIEWER__EXTRA_INSTRUCTIONS: |
+            这是一次「初审」：只做低成本的第一轮把关。不要给出正式的批准/拒绝结论，也不要投 approve / request-changes。
+            请用简体中文写评语。
+
+            项目约定（详见仓库根目录 AGENTS.md 与 CONTRIBUTING.md）：
+            1. ok-script 框架优先：能用 ok-script 公共能力（BaseTask/TriggerTask/TaskExecutor/截图/OCR/模板/键鼠/停止/通知/日志/i18n/界面扩展点）或仓库既有封装（ForegroundSession、src/compat/ok_script）解决的，不得在项目内另写一套调度、轮询、状态机、输入、识别或配置机制，也不得 monkeypatch 绕过框架检查。只有核实公共能力确实不足才允许项目级适配，并要在 PR 中写明依据、影响范围、契约守卫与回归测试。
+            2. 视觉/坐标优先用相对比例，开发与测试以 16:9 为主；禁止拿 16:10 截图拉伸冒充 16:9。
+            3. 输入默认走 Pynput -> PyDirect 真实前台键鼠，不得改成全局后台输入（PostMessage 仅为实验后端且默认拒绝）。
+            4. 改任务文案/配置要同步 i18n/zh_CN 与 i18n/en_US 的 ok.po 并重新生成 ok.mo；改功能要同步 README.md、README_en.md、docs/*.md、docs/en/*.md。
+            5. 不提交整帧截图、日志、账号/UID/密钥、个人配置等隐私或运行产物。
+            6. 不读取游戏内存、不注入、不改封包、不绕过反作弊；结果不明时停止而不是重试。
+
+            初审只报高置信度的浅层问题：明显逻辑/边界错误、与上述约定明显冲突、安全或隐私风险、明显缺失的测试/文档/i18n。最多 5 条，按严重程度排序并给出文件与行号；不要猜测未证实的机制或模板坐标。需要真实游戏截图/实机验证或深入追踪才能判断的问题，只写一句「建议留给正式深审」并说明原因，不要据此判定阻塞。没有发现问题就简短说明未发现明显问题。
