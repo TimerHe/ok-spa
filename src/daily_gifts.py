@@ -277,5 +277,6 @@ class GiftRunner(DailyRewardsRunner):
         return ModuleResult(
             module="partner_gifts", status=status, success=status == "completed",
             outcome=status, returned_home=status == "completed",
+            notes=list(self.report.notes),
             report="\n".join(filter(None, [summary, *self.report.notes, reason])),
             reasons={"gifts": reason} if reason else {})

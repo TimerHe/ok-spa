@@ -163,7 +163,7 @@ class TestDailyGifts(TestCase):
         self.assertTrue(result.success, result.report)
         note = "未解锁的同谋（第 6 位，完成重案追踪-焚尽灰姑娘后解锁），已跳过。"
         self.assertEqual(result.report.count(note), 1)
-        self.assertIn(note, replay.runner.report.notes)
+        self.assertIn(note, result.notes)
         # Without a readable hint or slot the skip is still recorded.
         replay = Replay([WORLD, MENU, locked, PROFILE, OFFICE, TALK, VISITOR, BAG, selected(),
                          replace(BAG, counts=Counts(2, 11)), VISITOR, WORLD])
