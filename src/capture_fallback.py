@@ -11,27 +11,36 @@ through WGC at 1.0.0, so every step on that screen times out.
 This adapter watches the frames that reach the framework and, after a short
 run of near-black frames, switches to the next configured backend through the
 public ``DeviceManager.set_capture`` entry point (the same one the child-session
-switching already uses).  It never patches recognition, never touches the
-config, and never raises: capture keeps working even when the fallback cannot
-(no device manager, no other backend, a switch that throws).
+switching already uses).  That entry point *is* the supported way to change the
+backend, and like the UI it saves the choice into the device config
+(``configs/devices.json``): a fallback that fires stays selected for later runs,
+so the user can see and change it.  It never patches recognition and never
+raises: capture keeps working even when the fallback cannot (no device manager,
+no other backend, a switch that throws).
 
 A single black frame is not enough.  Fades, cutscenes and loading screens
 legitimately produce near-black frames (``src.battle_vision`` treats a near
 black frame as a fade), so only a *run* of :data:`BLANK_RUN` consecutive black
-frames from the same backend triggers a switch.
+frames from the same backend lasting at least :data:`BLANK_MIN_SECONDS`
+triggers a switch.  The time floor also keeps a caller polling faster than
+the capture thread refreshes from counting one cached black frame three times.
 """
 
 from __future__ import annotations
 
 import threading
+import time
 
 __all__ = [
     "BLANK_MAX_MEAN",
     "BLANK_MAX_VALUE",
+    "BLANK_MIN_SECONDS",
     "BLANK_RUN",
+    "CAPTURE_IDENTITIES",
     "MAX_SWITCHES",
     "CaptureFallback",
     "blank_frame",
+    "capture_identity",
     "install_capture_fallback",
 ]
 
@@ -42,8 +51,26 @@ BLANK_MAX_VALUE = 24
 BLANK_MAX_MEAN = 6.0
 #: Consecutive black frames before the current backend is treated as broken.
 BLANK_RUN = 3
+#: Minimum time the near-black run must last before switching backends.
+BLANK_MIN_SECONDS = 1.0
 #: How many backend switches one run may perform.
 MAX_SWITCHES = 2
+
+#: Config capture identifiers (``ok.device.capture_methods.update`` accepts
+#: these in ``capture_method``) and the ``BaseCaptureMethod.get_name()`` text
+#: each one reports.  ``DeviceManager.set_capture`` and
+#: ``available_capture_methods`` speak identifiers, while a live capture object
+#: only knows its display name, so the adapter translates between the two.
+#: ``TestOkScriptCaptureContract`` pins this table against the installed
+#: ok-script sources.
+CAPTURE_IDENTITIES: dict[str, tuple[str, ...]] = {
+    "WGC": ("Windows Graphics Capture",),
+    "WGC_HDR": ("Windows Graphics Capture HDR",),
+    "BitBlt": ("BitBlt_False",),
+    "BitBlt_RenderFull": ("BitBlt_True",),
+    "ForegroundBitBlt": ("ForegroundBitBlt",),
+    "DXGI": ("Direct3D Desktop Duplication",),
+}
 
 _MARKER = "_ok_spa_capture_fallback_original"
 
@@ -100,26 +127,61 @@ def _backend_name(capture) -> str:
     return type(capture).__name__
 
 
-def _configured_backends(manager) -> list[str]:
-    """Capture backends the user allows, in configured preference order."""
+def capture_identity(capture, names) -> str:
+    """Return the configured backend identifier for a live capture object.
+
+    ``names`` is the configured identifier list.  A capture object only reports
+    its display name (``get_name``), so map that back to the identifier that
+    produced it; an unrecognised capture keeps its display name, which callers
+    treat as an unconfigured backend.
+    """
 
     try:
-        raw = (getattr(manager, "config", None) or {}).get("capture_method") or ()
+        display = _backend_name(capture)
+    except Exception:
+        return ""
+    if not display or not names:
+        return display
+    for name in names:
+        if display == name or display in CAPTURE_IDENTITIES.get(name, ()):
+            return name
+    return display
+
+
+def _configured_backends(manager) -> list[str]:
+    """Capture backend identifiers the user allows, in preference order."""
+
+    raw = ()
+    try:
+        windows_config = getattr(manager, "windows_capture_config", None)
+        if isinstance(windows_config, dict):
+            raw = windows_config.get("capture_method") or ()
     except Exception:
         raw = ()
-    available = None
-    getter = getattr(manager, "available_capture_methods", None)
-    if callable(getter):
-        try:
-            available = {str(name) for name in (getter() or ())}
-        except Exception:
-            available = None
+    if not raw:
+        # ``available_capture_methods`` reads the same window config, but only
+        # for a selected device: without one the no-argument form returns [].
+        getter = getattr(manager, "available_capture_methods", None)
+        if callable(getter):
+            try:
+                raw = getter({"device": "windows"}) or ()
+            except TypeError:
+                try:
+                    raw = getter() or ()
+                except Exception:
+                    raw = ()
+            except Exception:
+                raw = ()
+    if isinstance(raw, (str, bytes)):
+        raw = (raw,)
     names: list[str] = []
-    for name in raw:
-        text = str(name)
-        if available is not None and text not in available:
-            continue
-        if text not in names:
+    try:
+        items = list(raw)
+    except TypeError:
+        items = []
+    for item in items:
+        text = item.__name__ if isinstance(item, type) else str(item)
+        if text and text not in names:
             names.append(text)
     return names
 
@@ -140,8 +202,10 @@ class CaptureFallback:
         candidates=None,
         enabled=None,
         blank_run: int = BLANK_RUN,
+        blank_min_seconds: float = BLANK_MIN_SECONDS,
         max_switches: int = MAX_SWITCHES,
         logger=None,
+        clock=None,
     ):
         if not callable(switch):
             raise TypeError("switch must be callable")
@@ -149,13 +213,19 @@ class CaptureFallback:
         self._candidates = candidates
         self._enabled = enabled
         self._blank_run = max(1, int(blank_run))
+        self._blank_min_seconds = max(0.0, float(blank_min_seconds))
         self._max_switches = max(0, int(max_switches))
         self._logger = logger
+        self._clock = clock or time.monotonic
         self._lock = threading.Lock()
         self._streak = 0
+        self._streak_since: float | None = None
         self._switches = 0
         self._tried: set[str] = set()
         self._exhausted = False
+        self._awaiting: str | None = None
+        self._names: list[str] | None = None
+        self._switching = False
 
     @property
     def switches(self) -> int:
@@ -168,9 +238,33 @@ class CaptureFallback:
     def reset(self) -> None:
         with self._lock:
             self._streak = 0
+            self._streak_since = None
             self._switches = 0
             self._tried.clear()
             self._exhausted = False
+            self._awaiting = None
+            self._switching = False
+
+    def candidates(self) -> list[str]:
+        """Configured backend identifiers, cached for the run."""
+
+        if self._names is None:
+            names: list[str] = []
+            if self._candidates is not None:
+                try:
+                    names = [
+                        item.__name__ if isinstance(item, type) else str(item)
+                        for item in (self._candidates() or ())
+                    ]
+                except Exception:
+                    names = []
+            self._names = names
+        return list(self._names)
+
+    def backend_identity(self, capture) -> str:
+        """Configured identifier for ``capture`` (see :func:`capture_identity`)."""
+
+        return capture_identity(capture, self.candidates())
 
     def observe(self, backend: str, frame) -> str | None:
         """Note one frame; return the backend switched to, or ``None``."""
@@ -181,17 +275,42 @@ class CaptureFallback:
             black = blank_frame(frame)
         except Exception:
             return None
+        now = self._clock()
         with self._lock:
+            if self._switching:
+                # Another thread is performing set_capture(); its frames (and
+                # ours) must not start a second switch.
+                return None
+            if self._awaiting is not None:
+                if backend != self._awaiting:
+                    # Frames still arriving from the previous backend while
+                    # ``set_capture`` restarts capture say nothing about the
+                    # backend just chosen; ignore them until it reports.
+                    return None
+                self._awaiting = None
             if not black:
                 self._streak = 0
+                self._streak_since = None
                 return None
             if self._exhausted:
                 return None
+            if self._streak == 0:
+                self._streak_since = now
             self._streak += 1
             if self._streak < self._blank_run:
                 return None
+            if (
+                self._blank_min_seconds > 0
+                and self._streak_since is not None
+                and now - self._streak_since < self._blank_min_seconds
+            ):
+                # The run is still too short: a fade or a cached black frame
+                # can produce several calls within milliseconds.
+                return None
             if self._switches >= self._max_switches:
                 self._exhausted = True
+                self._streak = 0
+                self._streak_since = None
                 self._log(
                     "error",
                     "capture backend %s keeps returning black frames; "
@@ -202,6 +321,8 @@ class CaptureFallback:
             target = self._next_candidate(backend)
             if target is None:
                 self._exhausted = True
+                self._streak = 0
+                self._streak_since = None
                 self._log(
                     "error",
                     "capture backend %s keeps returning black frames and no "
@@ -209,9 +330,21 @@ class CaptureFallback:
                     backend,
                 )
                 return None
-            try:
-                switched = bool(self._switch(target))
-            except Exception as error:
+            # Call set_capture() without holding the lock: switching stops the
+            # old capture thread and starts a new one, so a capture thread
+            # entering observe() while the switch waits would deadlock on this
+            # non-reentrant lock.  _switching blocks other observers meanwhile.
+            self._switching = True
+            self._streak = 0
+            self._streak_since = None
+        try:
+            outcome = self._perform_switch(target)
+        finally:
+            with self._lock:
+                self._switching = False
+        error, switched = outcome
+        with self._lock:
+            if error is not None:
                 self._exhausted = True
                 self._log(
                     "error",
@@ -233,7 +366,7 @@ class CaptureFallback:
             self._tried.add(backend)
             self._tried.add(target)
             self._switches += 1
-            self._streak = 0
+            self._awaiting = target
             self._log(
                 "warning",
                 "capture backend %s returned %d black frames in a row; "
@@ -244,13 +377,16 @@ class CaptureFallback:
             )
             return target
 
+    def _perform_switch(self, target: str):
+        """Invoke the external switcher, capturing any exception as a value."""
+
+        try:
+            return None, bool(self._switch(target))
+        except Exception as error:
+            return error, False
+
     def _next_candidate(self, backend: str) -> str | None:
-        names: list[str] = []
-        if self._candidates is not None:
-            try:
-                names = [str(name) for name in (self._candidates() or ())]
-            except Exception:
-                names = []
+        names = self.candidates()
         if backend not in names:
             # An unconfigured backend (the child session, a dev override) is
             # not something this adapter reasons about: leaving it alone beats
@@ -283,7 +419,15 @@ def _default_manager():
     return getattr(og, "device_manager", None)
 
 
-def _fallback_for(manager, *, blank_run: int, max_switches: int, logger=None):
+def _fallback_for(
+    manager,
+    *,
+    blank_run: int,
+    blank_min_seconds: float = BLANK_MIN_SECONDS,
+    max_switches: int,
+    logger=None,
+    clock=None,
+):
     if manager is None:
         return None
     setter = getattr(manager, "set_capture", None)
@@ -292,7 +436,16 @@ def _fallback_for(manager, *, blank_run: int, max_switches: int, logger=None):
 
     def switch(name: str) -> bool:
         setter(name)
-        return True
+        # ``set_capture`` writes the chosen identifier into the device config
+        # and restarts capture.  A refused or unknown identifier leaves the
+        # config on its previous value, so compare it instead of reporting a
+        # no-op as a successful switch.
+        try:
+            config = getattr(manager, "config", None)
+            active = config.get("capture") if hasattr(config, "get") else None
+        except Exception:
+            active = None
+        return active == name
 
     def enabled() -> bool:
         return not getattr(manager, "in_child_session", False)
@@ -302,8 +455,10 @@ def _fallback_for(manager, *, blank_run: int, max_switches: int, logger=None):
         candidates=lambda: _configured_backends(manager),
         enabled=enabled,
         blank_run=blank_run,
+        blank_min_seconds=blank_min_seconds,
         max_switches=max_switches,
         logger=logger,
+        clock=clock,
     )
 
 
@@ -312,8 +467,10 @@ def install_capture_fallback(
     manager=None,
     *,
     blank_run: int = BLANK_RUN,
+    blank_min_seconds: float = BLANK_MIN_SECONDS,
     max_switches: int = MAX_SWITCHES,
     logger=None,
+    clock=None,
 ) -> bool:
     """Instrument ``BaseCaptureMethod.get_frame`` once; idempotent.
 
@@ -334,11 +491,9 @@ def install_capture_fallback(
     if getattr(current, _MARKER, None) is not None:
         return True
     original = current
-    state = {"fallback": None, "resolved": False}
+    state = {"fallback": None, "resolved": False, "manager": None}
 
     def _fallback():
-        if state["resolved"]:
-            return state["fallback"]
         resolved = None
         try:
             if callable(manager):
@@ -349,9 +504,24 @@ def install_capture_fallback(
                 resolved = _default_manager()
         except Exception:
             resolved = None
+        if resolved is None:
+            # ok-script creates the device manager only after the compat
+            # installers run.  Do not cache the miss: retry on the next frame.
+            state["fallback"] = None
+            state["resolved"] = False
+            state["manager"] = None
+            return None
+        if state["resolved"] and state["manager"] is resolved:
+            return state["fallback"]
         state["fallback"] = _fallback_for(
-            resolved, blank_run=blank_run, max_switches=max_switches, logger=logger
+            resolved,
+            blank_run=blank_run,
+            blank_min_seconds=blank_min_seconds,
+            max_switches=max_switches,
+            logger=logger,
+            clock=clock,
         )
+        state["manager"] = resolved
         state["resolved"] = True
         return state["fallback"]
 
@@ -360,7 +530,7 @@ def install_capture_fallback(
         try:
             watcher = _fallback()
             if watcher is not None:
-                watcher.observe(_backend_name(self), frame)
+                watcher.observe(watcher.backend_identity(self), frame)
         except Exception:
             pass
         return frame
