@@ -42,7 +42,7 @@ from src.frame_geometry import (
 )
 from src.input_guard import is_background_interaction, is_foreground_interaction
 from src.held_inputs import register_pause_listener
-from src import keybindings
+from src import dungeon_pause, keybindings
 from src.task_control import task_stopped
 from src.training_combat import AttackHold, CombatPolicy, combat_state
 from src.training_options import GOAL_MATERIALS
@@ -976,6 +976,32 @@ class TrainingFlow:
             except Exception:
                 pass
 
+    # ---- story-instance pause -------------------------------------------
+    def _is_world_frame(self, image):
+        """Template-level world HUD check used while leaving a story instance."""
+        try:
+            hit = make_hit(image)
+        except NavigationError:
+            return False
+        return navigation_scene(image, self.task, hit).page == "world"
+
+    def _leave_instance(self):
+        """Leave the pause overlay (or the in-instance HUD) that was just sampled."""
+        try:
+            dungeon_pause.leave(
+                self.task, self.last_frame,
+                capture=self._capture,
+                click=self._click,
+                press=lambda: self._press(keybindings.key_for("back")),
+                wait=self._sleep,
+                clock=self.clock,
+                world=self._is_world_frame,
+                guard=self.guard,
+                timeout=30.0,
+            )
+        except dungeon_pause.PauseEscapeError as error:
+            raise RuntimeError(str(error)) from error
+
     # ---- recognition -----------------------------------------------------
     def sample(self, reward=False, in_run=False):
         self.guard()
@@ -994,6 +1020,10 @@ class TrainingFlow:
                 nav = navigation_scene(frame, self.task, hit)
                 if nav.page != "unknown":
                     view = nav
+                else:
+                    overlay = dungeon_pause.inspect(self.task, frame)
+                    if overlay is not None:
+                        view = Scene(overlay.kind, point=overlay.point)
         except NavigationError as exc:
             raise RuntimeError(str(exc)) from exc
         self.last_view = view
@@ -1069,7 +1099,7 @@ class TrainingFlow:
             panel_pages |= {"goal", "goal_tab"}
         view = self.wait(
             {"world", "menu", "roam", "travel", "gate_walk", "open_prompt",
-             "difficulty", "enter", "battle"} | panel_pages, 8,
+             "difficulty", "enter", "battle", "pause", "instance"} | panel_pages, 8,
             reason="未确认历练入口或下一页")
         for _ in range(8):
             if view.page == "world":
@@ -1079,6 +1109,14 @@ class TrainingFlow:
                 self._press(keybindings.key_for("training_panel"))
                 view = self.wait({"roam"} | panel_pages, 8,
                                  reason="按 F2 后未确认历练页签")
+            elif view.page in ("pause", "instance"):
+                # Esc was pressed inside a story instance (or the task started
+                # there): leave the instance, then continue from the world.
+                self._leave_instance()
+                view = self.wait(
+                    {"world", "menu", "roam", "travel", "gate_walk", "open_prompt",
+                     "difficulty", "enter", "battle"} | panel_pages, 12,
+                    reason="退出副本后未确认历练入口或世界界面")
             elif view.page == "menu":
                 self._press(keybindings.key_for("back"))
                 view = self.wait({"world"}, 3,

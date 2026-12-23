@@ -32,6 +32,9 @@ class GiftRunner(DailyRewardsRunner):
         self._press(keybindings.key_for("back"))
 
     def _menu_from_world(self):
+        # A previous flow may have left the game inside a story instance.  Leave
+        # its pause overlay / in-instance HUD first, then continue as usual.
+        self._leave_instance(self._capture())
         self._see("world")
         self._back()
         self._see("menu")

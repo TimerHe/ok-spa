@@ -11,6 +11,7 @@ from unicodedata import normalize
 import cv2
 from ok import Box
 
+from src import dungeon_pause
 from src.estate import (CITY, EMPTY, ESTATE, HOME, INCOME, MENU, UNKNOWN,
                         EstateReading, EstateView)
 from src.frame_geometry import (
@@ -83,6 +84,7 @@ class EstateReader:
         self.task = task
         self.threshold = float(threshold)
         self.last_geometry = None
+        self.last_image = None
 
     def _scan(self, image, x, y, right, bottom, zoom=2, pad=False):
         part = image[y:bottom, x:right]
@@ -106,11 +108,19 @@ class EstateReader:
         if frame is None:
             frame = self.task.next_frame()
         if frame is None:
+            self.last_image = None
             return EstateReading(EstateView(), reason="capture")
         image = client(frame)
         if image is None:
+            self.last_image = None
             return EstateReading(EstateView(), reason="aspect")
         self.last_geometry = geometry_of(image)
+        self.last_image = image
+        return self.read_image(image)
+
+    def read_image(self, image):
+        """Classify a 1920x1080 client image that was already captured."""
+        self.last_image = image
         try:
             return self._read_client(image)
         except (cv2.error, IndexError, ValueError) as error:
@@ -135,6 +145,10 @@ class EstateReader:
             corner = self._scan(image, 1700, 0, 1915, 150)
             if "H" in self._names(hud) and self._names(corner) & {"Esc", "Alt"}:
                 return EstateReading(EstateView(HOME))
+            overlay = dungeon_pause.read_overlay(self.task, image, threshold=self.threshold)
+            if overlay is not None:
+                return EstateReading(
+                    EstateView(), {dungeon_pause.PAUSE_EXIT: overlay.point}, reason="pause")
             return EstateReading(EstateView(), reason="page_unrecognized")
 
         if "城中动向" in title:
