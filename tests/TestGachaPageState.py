@@ -19,6 +19,8 @@ COMMON = textwrap.dedent(
     from PySide6.QtWidgets import QApplication
 
     app = QApplication([])
+    from ok.ui.qt.common.config import Language, cfg
+    cfg.language = Language.CHINESE_SIMPLIFIED
     import src.gacha_page as page_module
     from src.gacha_store import GachaStore
     from src.silver_gacha_api import SilverGachaError, SyncResult
