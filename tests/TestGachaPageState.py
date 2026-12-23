@@ -92,6 +92,30 @@ class GachaPageStateTest(unittest.TestCase):
             """
         )
 
+    def test_unparseable_and_invalid_utf8_files_show_error_state(self):
+        self._run_script(
+            """
+            for original in (b"{broken", b"\\xff\\xfe{broken"):
+                with tempfile.TemporaryDirectory() as folder:
+                    folder = page_module.Path(folder)
+                    store = GachaStore(folder)
+                    path = folder / "records_10001.json"
+                    path.write_bytes(original)
+                    assert store.accounts() == ["10001"], store.accounts()
+                    page = page_module.GachaPage(store)
+                    page.show()
+                    pump()
+                    assert "已损坏，未覆盖原文件" in page.status.text(), page.status.text()
+                    assert "尚无本机记录" not in page.status.text(), page.status.text()
+                    assert path.read_bytes() == original
+                    assert page.export_button.isEnabled() is False
+                    assert page.error_state.isVisible()
+                    assert not page.stats_row.isVisible()
+                    assert page.remove_button.isEnabled()
+                    page.shutdown()
+            """
+        )
+
     def test_success_merges_and_reenables_controls(self):
         self._run_script(
             """

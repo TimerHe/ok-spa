@@ -44,7 +44,7 @@ class TestGachaStore(unittest.TestCase):
         self.assertEqual((inserted, total), (0, 2))
         self.assertEqual(self.store.accounts(), ["10001"])
 
-    def test_accounts_ignores_corrupt_or_unsafe_files(self):
+    def test_accounts_keeps_corrupt_candidates_and_ignores_unsafe_names(self):
         self.store.save("10001", [_record(1)])
         (self.directory / "records_bad.json").write_text("{broken", encoding="utf-8")
         (self.directory / "records_array.json").write_text("[]", encoding="utf-8")
@@ -52,7 +52,20 @@ class TestGachaStore(unittest.TestCase):
         (self.directory / "records_evil.json").write_text(
             json.dumps({"uid": "../escape", "records": []}), encoding="utf-8",
         )
+        (self.directory / "records_invalid!name.json").write_text("{broken", encoding="utf-8")
+        self.assertEqual(
+            self.store.accounts(), ["10001", "number", "evil", "bad", "array"],
+        )
+
+    def test_invalid_utf8_load_is_reported_as_corruption_and_preserved(self):
+        path = self.directory / "records_10001.json"
+        original = b"\xff\xfe{broken"
+        path.write_bytes(original)
         self.assertEqual(self.store.accounts(), ["10001"])
+        with self.assertRaisesRegex(GachaStoreError, "已损坏，未覆盖原文件") as caught:
+            self.store.load("10001")
+        self.assertNotIn("读取本机抽卡记录失败", str(caught.exception))
+        self.assertEqual(path.read_bytes(), original)
 
     def test_load_reports_corrupt_file_without_overwriting_it(self):
         path = self.directory / "records_10001.json"

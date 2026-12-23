@@ -47,17 +47,22 @@ class GachaStore:
         if not self.directory.exists():
             return []
         for path in self.directory.glob("records_*.json"):
+            uid = path.stem.removeprefix("records_")
+            try:
+                self._path(uid)
+            except GachaStoreError:
+                continue
+            updated_at = ""
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
-                if not isinstance(data, dict):
-                    continue
-                uid = str(data.get("uid") or "")
-                if not uid:
-                    continue
-                self._path(uid)
-                rows.append((str(data.get("updated_at") or ""), uid))
-            except (OSError, ValueError, TypeError, RecursionError, GachaStoreError):
-                continue
+                if isinstance(data, dict) and str(data.get("uid") or "") == uid:
+                    updated_at = str(data.get("updated_at") or "")
+            except (OSError, UnicodeError, ValueError, TypeError, RecursionError):
+                pass
+            # Keep unreadable or malformed files visible as accounts so the
+            # page can explain the problem and let the user remove the file.
+            # load(uid) performs the authoritative validation.
+            rows.append((updated_at, uid))
         rows.sort(reverse=True)
         return [uid for _, uid in rows]
 
@@ -67,6 +72,8 @@ class GachaStore:
             return []
         try:
             text = path.read_text(encoding="utf-8")
+        except UnicodeError as exc:
+            raise GachaStoreError("本机抽卡记录文件已损坏，未覆盖原文件。") from exc
         except OSError as exc:
             raise GachaStoreError(
                 "读取本机抽卡记录失败，原文件未改动。请检查文件权限或是否被占用。"
