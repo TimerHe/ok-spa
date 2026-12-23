@@ -22,7 +22,7 @@ class FakeRunner:
         self.balance_ok = balance_ok
         self.experimental_strategy = True
         self.st = {
-            "cur_round": "1/3",
+            "cur_round": "1/14",
             "slots": 3,
             "knowers": [{"id": "crown", "name": "加冕"}],
             "levels": {},

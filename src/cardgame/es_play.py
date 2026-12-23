@@ -1,7 +1,7 @@
 """E_s paired remaining-hand search. Never consult the actual draw order.
 
 Ported from silverpalace-auto's ``es_play.py`` (v1.0.21, MIT).  The reference
-choice is the live planner (``planner.choose``); the baseline is the enhanced
+choice is the enhanced planner (``planner.enhanced_reference``); the baseline is the enhanced
 ``strategy.plan``.  Every sampled deck is shared by all candidate actions
 (paired comparison), and a switch only happens with a statistically positive
 paired win-rate difference.  On ties or unsafe states the reference is kept.
@@ -27,7 +27,7 @@ def choose(cards, st, need):
         move = strat.flush_plan(cards, s, need, best)
         if move:
             return move
-    ref = planner.choose(cards, st, need)
+    ref = planner.enhanced_reference(cards, st, need)
     plays, disc = s['plays'], s['disc']
     base = strat.plan(cards, s, need)
     if base[0] == 'play' and base[2]['分数'] >= need:

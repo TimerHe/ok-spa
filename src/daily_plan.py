@@ -25,6 +25,7 @@ DAILY_GROUPS = (
     DailyGroup("extras", "daily_extras", "Daily extras"),
     DailyGroup("gifts", "partner_gifts", "Partner gifts"),
     DailyGroup("training", "auto_training", "Auto Training"),
+    DailyGroup("coffee_idle", "coffee_idle", "Peak Service with idle itinerary"),
 )
 GROUP_BY_ID = {group.id: group for group in DAILY_GROUPS}
 
@@ -87,6 +88,13 @@ DAILY_STEPS = (
         "Experimental OCR: one 领取全部 / 一键领取 button only; no single attachments. Calibrate first.",
     ),
     DailyStep(
+        "forecast", "Claim Fourteen-day Forecast", "extras", False,
+        "十四日推演",
+        "实验性：仅点明确且唯一的待领取按钮；到账以回执或两帧状态变化确认；歧义/超时即停，不重试。真实 16:9 样本校准前不会点击。",
+        "Fourteen-day Forecast",
+        "Experimental: click one explicit, unambiguous claim button only; the receipt or two stable frames confirm it; ambiguity or timeout stops without retry. No click before real 16:9 calibration.",
+    ),
+    DailyStep(
         "training", "Run Auto Training", "training", False,
         "自动历练",
         "选择副本、模式与倍率后执行；会真实消耗体力并按计划领取奖励，只读预览开启时跳过。",
@@ -100,11 +108,21 @@ DAILY_STEPS = (
         "Partner gifts",
         "Check rapport and daily limits in order, preferring blue gifts. Experimental. Skipped in read-only mode or without recipients.",
     ),
+    DailyStep(
+        "coffee_idle", "Clean Up Coffee with Idle Itinerary", "coffee_idle", False,
+        "用空闲行程清理咖啡营业",
+        "实验性、仅前台：从已校准的咖啡工坊入口尝试读取空闲行程，高于保留值才启动峰值营业；每轮只授权一次领奖，以回执和再次读数决定是否继续。只读时跳过。",
+        "Clean up Coffee with idle itinerary",
+        "Experimental foreground-only Peak Service funded by idle itinerary. Tries to read the balance from the calibrated Coffee Workshop entry, claims at most once per round under the shared coffee ledger, and continues only after a confirmed receipt and a lower balance. Skipped in read-only mode.",
+    ),
 )
 STEP_BY_ID = {step.id: step for step in DAILY_STEPS}
 # Keep the opt-in training step ahead of the daily claims, as it was when it
 # ran as an embedded option.  It can still be moved anywhere on the page.
-DEFAULT_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail", "gifts")
+DEFAULT_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail", "forecast", "gifts", "coffee_idle")
+_V4_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail", "forecast", "gifts")
+_V3_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail", "gifts")
+_V2_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail")
 STEP_CONFIG_KEYS = tuple(step.config_key for step in DAILY_STEPS)
 
 
@@ -116,7 +134,7 @@ def step_text(step_id: str) -> tuple[str, str, str, str]:
 
 ORDER_KEY = "Daily Plan Order"
 VERSION_KEY = "Daily Plan Version"
-PLAN_VERSION = 3
+PLAN_VERSION = 5
 _LEGACY_PLAN_ORDER = ("estate", "roam", "pass", "plan", "signin", "mail")
 # Compatibility key from the original single-master implementation. It is read
 # once during migration and is deliberately ignored after that: the
@@ -160,9 +178,15 @@ def validate_order(value) -> str | None:
 def upgrade_order(value):
     """Accept only complete legacy permutations; keep all user ordering."""
     if isinstance(value, (list, tuple)) and all(isinstance(x, str) for x in value):
-        for old, prefix in ((_LEGACY_PLAN_ORDER, ["training"]), (DEFAULT_PLAN_ORDER[:-1], [])):
-            if len(value) == len(old) and set(value) == set(old):
-                return [*prefix, *value, "gifts"]
+        if len(value) == len(_V4_PLAN_ORDER) and set(value) == set(_V4_PLAN_ORDER):
+            return [*value, "coffee_idle"]
+        if len(value) == len(_V3_PLAN_ORDER) and set(value) == set(_V3_PLAN_ORDER):
+            return [*value, "forecast", "coffee_idle"]
+        if len(value) == len(_V2_PLAN_ORDER) and set(value) == set(_V2_PLAN_ORDER):
+            return [*value, "gifts", "forecast", "coffee_idle"]
+        legacy = _LEGACY_PLAN_ORDER
+        if len(value) == len(legacy) and set(value) == set(legacy):
+            return ["training", *value, "gifts", "forecast", "coffee_idle"]
     return value
 
 

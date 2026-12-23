@@ -55,7 +55,7 @@ class HotelSession(ForegroundSession):
         normalized = str(name).strip().lower()
         try:
             if normalized in self._real_keys:
-                release_navigation_key(name)
+                release_navigation_key(name, owner=self.task)
             else:
                 self.task.send_key_up(name)
         finally:

@@ -2,7 +2,7 @@
 
 import os
 
-from src.config_options import game_launch_option, privacy_mask_option
+from src.config_options import game_launch_option, mouse_suppression_option, privacy_mask_option
 from src.compat.ok_script.cursor_sync import CursorSyncBackground
 
 
@@ -39,7 +39,7 @@ config = {
     'debug': False,
     'gui': gui_config,
     'config_folder': 'configs',
-    'global_configs': [game_launch_option, privacy_mask_option],
+    'global_configs': [game_launch_option, privacy_mask_option, mouse_suppression_option],
     'gui_icon': 'icons/icon.png',
     'wait_until_before_delay': 0,
     'wait_until_check_delay': 0,

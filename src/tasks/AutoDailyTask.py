@@ -25,9 +25,12 @@ from src.daily_plan import (
     STEP_BY_ID, STEP_CONFIG_KEYS, VERSION_KEY, enabled_steps, execution_groups,
     migrate_plan, step_reason_key, step_state_key, upgrade_order, validate_order,
 )
-from src.daily_rewards import DailyRewardsRunner, TaskRewardsSession, report_text
+from src.daily_rewards import DailyRewardsRunner, TaskRewardsSession, confirm_world, report_text
 from src.diagnostic_log import record_diagnostic
 from src.event_log import record_event
+from src.game_close import (
+    CLOSE_AFTER_DAILY_KEY, FORCE_CLOSE_AFTER_TIMEOUT_KEY, close_game_after_daily, close_message,
+)
 from src import gift_plan, training_options, training_queue
 from src.training import TrainingReport, TrainingRunner, training_report_text
 from src.task_icons import task_icon
@@ -68,14 +71,28 @@ class AutoDailyTask(AutoEstateTask):
             LEGACY_MASTER_KEY: True,
             ORDER_KEY: list(DEFAULT_PLAN_ORDER),
             VERSION_KEY: 0,
+            "Coffee Idle Keep": 240,
+            "Coffee Idle Max Rounds": 12,
+            "Coffee Idle Max Claims": 12,
         })
         self.default_config.update(training_options.TRAINING_DEFAULTS)
         self.default_config[gift_plan.PLAN_KEY] = gift_plan.defaults()
         self.config_type[gift_plan.PLAN_KEY] = {"hidden": True}
         self.config_description[gift_plan.SWITCH] = "Configure recipients and gift limits in Daily Tasks."
+        # Post-daily game shutdown: graceful close is opt-in from the Daily
+        # Tasks page; forcing a still-running process after the graceful
+        # timeout stays a separate advanced opt-in. Both are never part of the
+        # daily plan (_PLAN_KEYS) so plan resets cannot change them.
+        self.default_config.update({
+            CLOSE_AFTER_DAILY_KEY: False,
+            FORCE_CLOSE_AFTER_TIMEOUT_KEY: False,
+        })
         training_options.configure(self)
         training_queue.configure(self)
         self.config_description.update({
+            "Coffee Idle Keep": "Idle itinerary to keep untouched (0-999). Peak Service cleanup starts only above this value.",
+            "Coffee Idle Max Rounds": "Maximum Peak Service rounds for one Daily run (1-99). Every round still requires one confirmed coffee claim and a fresh balance read.",
+            "Coffee Idle Max Claims": "Maximum confirmed coffee claims this idle-cleanup step may make in one Daily run (1-99). It is separate from the number of attempted rounds.",
             "Claim Daily Rewards": "Legacy compatibility setting. It is applied only once "
                                    "during migration to carry an old off state into the "
                                    "individual step switches, then ignored. Use the six step "
@@ -123,6 +140,19 @@ class AutoDailyTask(AutoEstateTask):
                                          "another battle. A balance equal to the reserve is not "
                                          "enough to enter, and the reserve is never spent. 0 "
                                          "keeps the previous behaviour.",
+            CLOSE_AFTER_DAILY_KEY: "Off by default. Turn it on with the toggle at the bottom "
+                                   "of the Daily Tasks page. Only after the whole daily run is "
+                                   "completed and the world HUD is confirmed, ask the game "
+                                   "process started by this ok-spa run to close. Only the process "
+                                   "lease recorded by the launcher is eligible: a game that was "
+                                   "already running, was recovered without a lease, or was "
+                                   "started by a child session is never touched.",
+            FORCE_CLOSE_AFTER_TIMEOUT_KEY: "Advanced option; only takes effect together with Close Game "
+                                           "After Daily Tasks. If the game has not exited "
+                                           "after the graceful wait and no exit dialog is "
+                                           "open, terminate only that single leased game "
+                                           "process. Never acts while a dialog is present. "
+                                           "Off by default.",
         })
         # Plan-internal fields stay hidden in task settings. The task itself is
         # kept in the executor for scheduling but is not shown as a manual card.
@@ -195,6 +225,14 @@ class AutoDailyTask(AutoEstateTask):
             return None
         if key in training_queue.QUEUE_KEYS:
             return training_queue.validation_error(key, value)
+        if key == "Coffee Idle Keep":
+            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 999:
+                return "Coffee Idle Keep must be an integer from 0 to 999."
+            return None
+        if key in {"Coffee Idle Max Rounds", "Coffee Idle Max Claims"}:
+            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 99:
+                return f"{key} must be an integer from 1 to 99."
+            return None
         return super().validate_config(key, value)
 
     def _report(self, run):
@@ -439,7 +477,91 @@ class AutoDailyTask(AutoEstateTask):
                 reasons=({"training": str(report.reason)}
                          if report.reason else {}),
             )
+        if kind == "coffee_idle":
+            return self._run_coffee_idle(members)
         return self._run_extras(members)
+
+    def _run_coffee_idle(self, members):
+        """Run the opt-in idle-funded cleanup through the shared coffee ledger."""
+        from src.coffee.idle import CoffeeIdleRunner, CoffeeIdleUI
+        from src.coffee.adapter import CoffeeExit
+        from src.claim_budget import ClaimBudget
+        target = self.config.get("Coffee Idle Keep", 240)
+        max_rounds = self.config.get("Coffee Idle Max Rounds", 12)
+        max_claims = self.config.get("Coffee Idle Max Claims", 12)
+        budget = None
+        try:
+            if isinstance(target, bool) or not isinstance(target, int) or not 0 <= target < 1000:
+                raise ValueError("Coffee Idle Keep must be an integer from 0 to 999.")
+            if isinstance(max_rounds, bool) or not isinstance(max_rounds, int) or not 1 <= max_rounds <= 99:
+                raise ValueError("Coffee Idle Max Rounds must be an integer from 1 to 99.")
+            if isinstance(max_claims, bool) or not isinstance(max_claims, int) or not 1 <= max_claims <= 99:
+                raise ValueError("Coffee Idle Max Claims must be an integer from 1 to 99.")
+            budget = ClaimBudget(self.name, max_claims, CoffeeExit, group="coffee",
+                                 detail={"source": "coffee_idle"})
+            budget.preflight()
+            runner = CoffeeIdleRunner(budget, CoffeeIdleUI(self), target=target,
+                                      max_rounds=max_rounds, log=self.log_info)
+            ok = runner.run()
+            budget.check_complete()
+            summary = runner.summary
+            outcome = summary["outcome"]
+            if outcome == "target_met":
+                status, state, success = "completed", "completed", True
+                text = (f"Idle cleanup reached the keep target: {summary['confirmed']} confirmed coffee claim(s), "
+                        f"{summary['rounds']} round(s), idle {summary['before']} -> {summary['after']}.")
+            elif outcome == "below_target":
+                status, state, success = "not_applicable", "skipped", True
+                text = "Idle cleanup not needed: " + summary["skipped"]
+            elif outcome == "limit_reached":
+                status, state, success = "partial", "partial", False
+                text = (f"Idle cleanup stopped at its configured limit, NOT at the keep target "
+                        f"({summary['target']}): {summary['confirmed']} confirmed coffee claim(s), "
+                        f"{summary['rounds']} round(s), idle {summary['before']} -> {summary['after']}. "
+                        + (summary["skipped"] or "Configured round or claim budget is exhausted."))
+            elif outcome == "blocked":
+                status, state, success = "blocked", "blocked", False
+                text = "Idle cleanup blocked: " + summary["skipped"]
+            elif outcome == "read_failed":
+                status, state, success = "failed", "failed", False
+                text = "Idle cleanup could not read the workshop balance: " + summary["skipped"]
+            elif outcome == "partial":
+                status, state, success = "partial", "partial", False
+                text = (
+                    f"Idle cleanup confirmed {summary['confirmed']} claim(s), but could not verify "
+                    f"that the keep target {summary['target']} was reached: {summary['skipped']}"
+                )
+            else:
+                status, state, success = "failed", "failed", False
+                text = "Idle cleanup stopped without a safe, confirmed next round: " + (
+                    summary["skipped"] or "unconfirmed claim or balance did not decrease")
+            return ModuleResult(
+                module="coffee_idle", status=status, success=success, outcome=text,
+                returned_home=False, claim_confirmed=bool(summary["confirmed"]),
+                report=text, steps={"coffee_idle": state},
+                reasons=({"coffee_idle": text} if not state == "completed" else {}),
+            )
+        except Exception as exc:
+            if is_task_cancel(exc):
+                raise
+            message = budget.with_pending(str(exc)) if budget is not None else str(exc)
+            pending = bool(budget is not None and budget.pending)
+            # preflight raises before creating a pending charge when a saved
+            # record already blocks this group.  That is a known blocked
+            # outcome, not an unexplained read/dispatch failure.
+            blocked = pending or bool(
+                budget is not None and not budget.confirmed and budget.blocked
+            )
+            return ModuleResult(
+                module="coffee_idle", status="blocked" if blocked else "failed", success=False,
+                outcome=type(exc).__name__, report=message, returned_home=False,
+                claim_confirmed=bool(budget.confirmed) if budget is not None else False,
+                notes=[message], steps={"coffee_idle": "blocked" if blocked else "failed"},
+                reasons={"coffee_idle": message},
+            )
+        finally:
+            if budget is not None and budget.confirmed:
+                self.record_settled(budget.confirmed, "activity_reward")
 
     def _stopped_group_result(self, module, label, members):
         """Normalise a group interrupted by the stop button into a stopped result."""
@@ -657,6 +779,35 @@ class AutoDailyTask(AutoEstateTask):
         report["message"] = message
         # Keep the task return value tied to the aggregate report, not just one click.
         success = bool(report["success"])
+        if success:
+            # Optional post-daily shutdown.  It runs only after the daily
+            # result is final, and whatever happens here must never change
+            # that result: failures are recorded in report["close_game"] only.
+            close_block = None
+            try:
+                close_block = close_game_after_daily(
+                    self, report=report, world_check=lambda: confirm_world(self),
+                )
+            except Exception as error:
+                logger.info(f"Game close after daily stopped unexpectedly ({type(error).__name__}).")
+                close_block = {
+                    "outcome": "skipped_internal_error",
+                    "attempted": False,
+                    "forced": False,
+                    "pid": None,
+                    "verified_exit": False,
+                    "actions": [],
+                    "reason": type(error).__name__,
+                }
+            if close_block is not None:
+                report["close_game"] = close_block
+                note = close_message(close_block)
+                if note:
+                    parts.append(note)
+                    message = f"Daily Automation · {status}\n" + "\n".join(parts[1:])
+                    report["message"] = message
+                else:
+                    logger.info(f"Game close after daily skipped: {close_block.get('outcome')}.")
         if not cancelled and task_is_disabled(self):
             # Frame reading and report assembly can also yield to the UI.  The
             # final stop check happens before any notification or report save.

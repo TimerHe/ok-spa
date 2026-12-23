@@ -75,9 +75,13 @@ class _RunState:
 class CoffeeEngine:
     """Faithful port of the reference Coffee Workshop automation loop."""
 
-    def __init__(self, session):
+    def __init__(self, session, *, return_after_claim=False):
         self.session = session
         self.claim_budget = None
+        # The manual task keeps its existing stop on the receipt page.  The
+        # opt-in idle loop needs the already-calibrated exit from that receipt
+        # to reach the workshop menu again before taking a fresh balance read.
+        self.return_after_claim = return_after_claim
         self._frame = None
         self._match_cache = {}
 
@@ -501,11 +505,16 @@ class CoffeeEngine:
         if not self.claim_budget.remaining:
             raise CoffeeExit("领奖上限为 0，已停在结算页，未领取奖励")
         mode = "peak" if state.peak else "fast" if state.fast else "daily"
-        self.claim_budget.dispatch(
-            lambda: self.session.click(x, y), kind="coffee", mode=mode,
-            level=None if state.peak or state.target is None else state.target + 1,
-            round=state.rounds if state.peak else state.fast_runs if state.fast else None,
-        )
+        detail = {
+            "kind": "coffee", "mode": mode,
+            "level": None if state.peak or state.target is None else state.target + 1,
+        }
+        # Idle cleanup supplies its cumulative round explicitly.  A manual
+        # session still records the engine's own peak/fast round.
+        budget = getattr(self.claim_budget, "budget", self.claim_budget)
+        if "round" not in budget.detail:
+            detail["round"] = state.rounds if state.peak else state.fast_runs if state.fast else None
+        self.claim_budget.dispatch(lambda: self.session.click(x, y), **detail)
 
     def _receipt(self, frame):
         return (self._match(frame, "exit") > 0.8 and self._match(frame, "again") > 0.78
@@ -519,6 +528,10 @@ class CoffeeEngine:
             self.claim_budget.received()
             if not self.claim_budget.remaining:
                 self._log("已达到本次领奖次数上限")
+                if self.return_after_claim:
+                    self.session.click(705, 990)
+                    self.session.sleep(0.8)
+                    self._log("已领取，退出回执页以重新观察空闲行程")
                 return True
         return False
 

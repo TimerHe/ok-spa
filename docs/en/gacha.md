@@ -5,6 +5,14 @@
 !!! info "Scope"
     Syncing targets the **Windows China mainland client**. The client must be installed and have been signed in on this PC. The game does not need to stay on a particular screen: the page does not read game frames. Syncing may fail when the official login state expires, the client or API changes, or the network is unavailable; sign in to the game again or retry later. Importing does not require the client.
 
+## Display
+
+The page uses original monochrome line icons and cards that follow the light or dark theme to distinguish the five pools, overview figures, and 5★ results. It shows no character portraits and neither uses nor downloads game artwork. Each pool card emphasizes current pity and progress; the 5★ history labels results as UP, Off-rate, or Standard and shows both the pool's 5★ interval and the limited pool's UP interval. Narrower windows rearrange the pool cards into two columns or one, while the 5★ history stays in its own scrollable area and loads 40 rows at a time so the full history can be revealed page by page.
+
+The 5★ history can search character or motive names, pools, dates, and other displayed text. Separate terms with spaces and all terms must match; case and full-width/half-width differences are ignored. It can also be filtered by pool and result. Filters affect only the list, never the overview or pool statistics; no match shows a dedicated empty state that **Clear filters** can dismiss. Changing a filter returns the list to the top.
+
+The icons, colors, and progress bars only make existing records easier to read. They do not change the definitions above and are not meant to reproduce in-game rarity colors, pity presentation, or drop probabilities.
+
 ## Getting records
 
 - **Sync official records** runs only after you click the button. The page reads login information saved by the installed official client, asks the official China mainland login and gacha services for Break Records from the five known pools, and merges them into local storage. Login tokens stay in memory only during the sync: they are not written to record files, shown in the UI, or logged. This page does not send records to NekoGame or another third party.
@@ -23,6 +31,7 @@ The page reports only what available records support. It does not estimate drop 
 | Total pulls | All recorded pulls for the account, including the current pity after the last 5★ |
 | 5★ / 4★ | Count of records at that rarity |
 | Avg pulls / 5★ | Sum of each pool's in-pool position of its last 5★ divided by the total number of 5★; equivalently, sum over pools of `last 5★ position ÷ that pool's 5★ count`. Does not include pity after the last 5★. Shows — when there are no 5★ records |
+| Avg pulls / UP 5★ | Limited-UP pools only: sum of each pool's in-pool position of its last UP 5★ divided by the number of limited UP 5★ records. Off-rate standard 5★ records and pity after the last UP are excluded. Shows — when there are no limited UP 5★ records |
 | Limited UP rate | Only 5★ records from pools with a limited UP: `UP 5★ ÷ all 5★ in those pools`. 4★ records are excluded from both sides, and ongoing pity is not in the denominator. Shows — when there are no such 5★ records |
 | Current pity | Resets on an UP 5★ in limited UP pools, and on any 5★ in the other pools; accumulated separately for each of the five pools |
 | Pulls since last 5★ (5★ history) | The pull's cumulative in-pool position since the previous 5★; any 5★ resets it |
@@ -40,13 +49,14 @@ The current analysis distinguishes pools using NekoGame's definitions below. The
 | `1002` | Permanent Monologue (固定独白) | Any 5★ | 80 | Standard motive pool |
 | `4001` | Debut Feature (首演剧目) | Any 5★ | 50 | After 50 cumulative pulls the page reports the debut limit reached and stops accumulating |
 
-Avg pulls / 5★ is a statistical mean based on these validation thresholds, not the mathematical expectation of a complete cycle, and not the official combined 5★ rate.
+Avg pulls / 5★ and Avg pulls / UP 5★ are statistical means based on the available records and the definitions above. They are not the mathematical expectation of a complete cycle, the official combined 5★ rate, or the expected pulls per UP.
 
 ## Missing history and invalid records
 
 - **Lower bound**: when the page shows "≥n (earlier history may be missing)", the available records contain no reset anchor for that pool. Real pity may be higher, so the number must not be treated as exact progress.
 - **Invalid records**: if records exceed the validation ceiling or a pull reaches a reset boundary without a valid reset, the page shows "Invalid records" and does not produce a pity conclusion. Check the record source or sync result; do not treat it as usable pity.
 - **Debut limit**: pool `4001` is checked against cumulative pulls. Even if pull 50 was a 5★, the page still reports the debut limit reached once 50 pulls have been recorded. An invalid boundary takes priority over the debut-limit display.
+- **Read failure**: when the local record file cannot be read because of permissions or a lock, the page shows a dedicated error state and marks the overview figures with — rather than presenting a zero-pull empty account or overwriting the file. Check whether the file is in use, or back it up and fix its permissions; refreshing after the problem file is removed restores the normal view.
 
 These conclusions apply only to the records currently available on this PC. Missing history is never treated as zero pity, and the page does not present unsupported official probabilities or a whole-account true average.
 

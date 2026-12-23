@@ -12,6 +12,12 @@ from datetime import datetime, timedelta, timezone
 
 CST = timezone(timedelta(hours=8), name="Asia/Shanghai")
 MAX_IMPORT_BYTES = 20 * 1024 * 1024
+MAX_RECORDS = 100_000
+MAX_UID_LENGTH = 64
+MAX_NAME_LENGTH = 100
+MAX_ITEM_TYPE_LENGTH = 40
+MAX_POOL_ID_LENGTH = 80
+MAX_POOL_NAME_LENGTH = 80
 LEVEL_RARITY = {0: 3, 1: 4, 2: 4, 3: 5, 4: 5}
 LEVEL_IS_UP = {0: False, 1: False, 2: True, 3: False, 4: True}
 
@@ -187,10 +193,16 @@ def finalise_ids(uid: str, records: list[dict]) -> list[dict]:
 def normalise_records(uid: str, rows: list[dict]) -> list[dict]:
     """Validate raw rows and return unique records in chronological order."""
 
-    if not uid or len(str(uid)) > 80 or not re.fullmatch(r"[0-9A-Za-z_-]+", str(uid)):
+    if (
+        not uid
+        or len(str(uid)) > MAX_UID_LENGTH
+        or not re.fullmatch(r"[0-9A-Za-z_-]+", str(uid))
+    ):
         raise GachaFormatError("UID 格式无效。")
     if not isinstance(rows, list):
         raise GachaFormatError("记录列表格式无效。")
+    if len(rows) > MAX_RECORDS:
+        raise GachaFormatError(f"记录数量超过 {MAX_RECORDS} 条上限。")
     prepared: list[dict] = []
     for index, row in enumerate(rows):
         if not isinstance(row, dict):
@@ -201,10 +213,16 @@ def normalise_records(uid: str, rows: list[dict]) -> list[dict]:
         name = str(row.get("name") or row.get("item_name") or "").strip()
         if not name:
             raise GachaFormatError(f"第 {index + 1} 条记录缺少物品名称。")
+        if len(name) > MAX_NAME_LENGTH:
+            raise GachaFormatError(f"第 {index + 1} 条记录物品名称过长。")
         pool_id = _pool_id(row)
         if not pool_id:
             raise GachaFormatError(f"第 {index + 1} 条记录缺少卡池。")
+        if len(pool_id) > MAX_POOL_ID_LENGTH:
+            raise GachaFormatError(f"第 {index + 1} 条记录卡池编号过长。")
         definition = _pool_definition(pool_id, row)
+        if len(definition["name"]) > MAX_POOL_NAME_LENGTH:
+            raise GachaFormatError(f"第 {index + 1} 条记录卡池名称过长。")
         level = _level_from_row(row, definition)
         instant = parse_time(row.get("time", row.get("date", row.get("pulled_at", row.get("timestamp")))))
         raw_seen = row.get("seen_order")
@@ -215,6 +233,8 @@ def normalise_records(uid: str, rows: list[dict]) -> list[dict]:
         except (TypeError, ValueError) as exc:
             raise GachaFormatError(f"第 {index + 1} 条记录顺序无法识别。") from exc
         item_type = str(row.get("item_type") or row.get("item_type_name") or "").strip()
+        if len(item_type) > MAX_ITEM_TYPE_LENGTH:
+            raise GachaFormatError(f"第 {index + 1} 条记录物品类型过长。")
         prepared.append({
             "pool_id": pool_id, "pool_name": definition["name"], "name": name,
             "item_type": item_type, "time": instant.strftime("%Y-%m-%d %H:%M:%S"),
@@ -256,6 +276,7 @@ def _summarise_pool(pool_id: str, definition: dict, records: list[dict]) -> dict
     events: list[dict] = []
     four_stars = 0
     last_five_position = 0
+    last_up_position = 0
     for record in ordered:
         pulls += 1
         any_counter += 1
@@ -279,6 +300,7 @@ def _summarise_pool(pool_id: str, definition: dict, records: list[dict]) -> dict
         any_counter = 0
         if basis == "up" and record["is_up"]:
             up_anchor = True
+            last_up_position = pulls
             up_counter = 0
     five_stars = len(events)
     current = up_counter if basis == "up" else any_counter
@@ -314,6 +336,9 @@ def _summarise_pool(pool_id: str, definition: dict, records: list[dict]) -> dict
         "up_five_stars": up_five, "off_five_stars": five_stars - up_five,
         "current_pity": current, "pity_anchor": anchor, "status": status,
         "average_five_stars": (last_five_position / five_stars) if five_stars else None,
+        "average_up_five_stars": (
+            last_up_position / up_five if basis == "up" and up_five else None
+        ),
         "last_five_position": last_five_position, "events": events,
     }
 
@@ -343,18 +368,16 @@ def summarise(records: list[dict]) -> dict:
         stat["average_five_stars"] * stat["five_stars"]
         for stat in pool_stats if stat["average_five_stars"] is not None
     )
+    completed_up_pulls = sum(
+        stat["average_up_five_stars"] * stat["up_five_stars"]
+        for stat in pool_stats if stat["average_up_five_stars"] is not None
+    )
     limited = [event for event in events if event["limited"]]
     limited_up = sum(1 for event in limited if event["is_up"])
     limited_off = len(limited) - limited_up
-    up_event_ids = {event["id"] for event in limited if event["is_up"]}
-    ordered_records = sorted(records or [], key=record_order_key)
     average_up_five_stars = None
     if limited_up:
-        last_up_index = max(
-            index for index, record in enumerate(ordered_records)
-            if record.get("id") in up_event_ids
-        )
-        average_up_five_stars = (last_up_index + 1) / limited_up
+        average_up_five_stars = completed_up_pulls / limited_up
     return {
         "total_pulls": total_pulls, "four_stars": sum(stat["four_stars"] for stat in pool_stats),
         "five_stars": five_stars, "limited_up": limited_up, "limited_off": limited_off,
@@ -412,15 +435,33 @@ def _extract_section(payload, fallback_uid: str | None) -> tuple[str, list]:
         section = chosen
     uid = None
     rows = None
+
+    def take_rows(container: dict, keys: tuple[str, ...]) -> list | None:
+        found = []
+        for key in keys:
+            if key not in container or container[key] is None:
+                continue
+            value = container[key]
+            if not isinstance(value, list):
+                raise GachaFormatError("导入文件里没有记录列表。")
+            found.append(value)
+        if not found:
+            return None
+        # 同一文件若重复写了记录容器（如 list 与 records），空列表不能让它
+        # 回退到另一个容器；内容不一致时直接拒绝，内容相同的别名才接受。
+        if any(value != found[0] for value in found[1:]):
+            raise GachaFormatError("导入文件里存在多个不一致的记录列表。")
+        return found[0]
+
     if isinstance(section, dict):
         uid = section.get("uid")
-        rows = section.get("list", section.get("records"))
+        rows = take_rows(section, ("list", "records"))
     elif section is not None:
         raise GachaFormatError("白银之城区段格式无效。")
     if rows is None:
-        rows = payload.get("list") or payload.get("records") or payload.get("log_data")
+        rows = take_rows(payload, ("list", "records", "log_data"))
         if rows is None and isinstance(payload.get("data"), dict):
-            rows = payload["data"].get("log_data") or payload["data"].get("list")
+            rows = take_rows(payload["data"], ("log_data", "list", "records"))
         uid = uid or payload.get("uid")
     if not isinstance(rows, list):
         raise GachaFormatError("导入文件里没有记录列表。")
@@ -434,6 +475,8 @@ def parse_import(payload, fallback_uid: str | None = None) -> tuple[str, list[di
     """Accept an ok-spa export, a silverpalace UIGF-style package or a row list."""
 
     uid, rows = _extract_section(payload, fallback_uid)
+    if not rows:
+        raise GachaFormatError("导入文件里没有抽卡记录。")
     prepared = []
     for index, row in enumerate(rows):
         if not isinstance(row, dict):

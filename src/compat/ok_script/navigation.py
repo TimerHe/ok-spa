@@ -29,12 +29,15 @@ import threading
 import time
 
 from src.compat.ok_script.interactions import is_cursor_sync_interaction
+from src.held_inputs import mark_held, mark_released
 
 #: 切回前台后等待窗口真正激活的时间（Els 在抢回前台后等待 0.10 秒）。
 FOREGROUND_SETTLE_SECONDS = 0.10
 
 _held_lock = threading.RLock()
 _held_keys: set[str] = set()
+#: 规范化的导航按键 -> 按下它的任务；释放时需要按同一任务去登记。
+_held_owners: dict[str, object] = {}
 
 
 def uses_foreground_navigation(task):
@@ -84,27 +87,54 @@ def _controller():
     return keyboard.Controller()
 
 
+def _owner_of(subject):
+    """导航键归属的任务执行器；也接受任务对象本身。"""
+    return getattr(subject, "executor", None) or subject
+
+
+def _same_owner(held_owner, claimant):
+    return _owner_of(held_owner) is _owner_of(claimant)
+
+
 def press_navigation_key(task, key, message):
     """切回真实前台后按住 ``key``，直到 ``release_navigation_key`` 释放。"""
     ensure_navigation_foreground(task, message)
     normalized = _normalize(key)
+    pressed = False
     with _held_lock:
         if normalized in _held_keys:
             return
         _controller().press(key)
         _held_keys.add(normalized)
+        _held_owners[normalized] = _owner_of(task)
+        pressed = True
+    if pressed:
+        # 导航键同样计入任务的持有输入登记：暂停/失焦/停止时由统一清理入口释放。
+        mark_held(task, "key", normalized)
 
 
-def release_navigation_key(key):
-    """释放导航按键：不检查前台，窗口失焦或任务取消时也要抬起。"""
+def release_navigation_key(key, owner=None):
+    """释放导航按键：不检查前台，窗口失焦或任务取消时也要抬起。
+
+    Returns ``True`` when a held navigation key was released, ``False`` when
+    it was not held or when ``owner`` is given and the key belongs to a
+    different executor (only the task that actually pressed the key may
+    release it).  A failed backend release keeps the ownership record so the
+    unified cleanup can retry.
+    """
     normalized = _normalize(key)
     with _held_lock:
         if normalized not in _held_keys:
-            return
-        try:
-            _controller().release(key)
-        finally:
-            _held_keys.discard(normalized)
+            return False
+        held_owner = _held_owners.get(normalized)
+        if owner is not None and held_owner is not None and not _same_owner(held_owner, owner):
+            return False
+        _controller().release(key)
+        _held_keys.discard(normalized)
+        _held_owners.pop(normalized, None)
+        if held_owner is not None:
+            mark_released(held_owner, "key", normalized)
+        return True
 
 
 def hold_navigation_key(task, key, seconds, message, after_sleep=0.0):
@@ -113,6 +143,6 @@ def hold_navigation_key(task, key, seconds, message, after_sleep=0.0):
     try:
         time.sleep(max(0.0, float(seconds)))
     finally:
-        release_navigation_key(key)
+        release_navigation_key(key, owner=task)
     if after_sleep:
         time.sleep(max(0.0, float(after_sleep)))

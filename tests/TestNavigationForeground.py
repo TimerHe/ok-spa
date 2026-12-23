@@ -19,6 +19,7 @@ from src.compat.ok_script.navigation import (
     release_navigation_key,
     uses_foreground_navigation,
 )
+from src.held_inputs import held_controls
 from src.hotel.adapter import HotelSession
 from src.training_flow import TrainingFlow, walk_hold_seconds
 
@@ -287,14 +288,14 @@ class TestHotelSessionForegroundKeys(unittest.TestCase):
         self.assertIn("w", self.session._down_keys)
 
         self.session.key_up("W")
-        self.release.assert_called_once_with("W")
+        self.release.assert_called_once_with("W", owner=self.task)
         self.task.send_key_up.assert_not_called()
         self.assertNotIn("w", self.session._down_keys)
 
     def test_release_held_releases_real_keys_once(self):
         self.session.key_down("w")
         self.session.release_held()
-        self.release.assert_called_once_with("w")
+        self.release.assert_called_once_with("w", owner=self.task)
         self.assertEqual(self.session._down_keys, set())
         self.session.release_held()
         self.assertEqual(self.release.call_count, 1)
@@ -367,6 +368,83 @@ class TestTrainingWalkForeground(unittest.TestCase):
         hold.assert_not_called()
         hold_key.assert_called_once_with(keybindings.key_for("walk"), walk_hold_seconds(0))
         self.assertEqual((state.moves, state.walk_streak), (1, 1))
+
+
+class _NavigationExecutor:
+    def __init__(self, interaction):
+        self.interaction = interaction
+
+
+class _NavigationOwner:
+    """可弱引用的任务替身：executor 持有同一个 CursorSync 后端。"""
+
+    def __init__(self, window, interaction):
+        self.hwnd = window
+        self.executor = _NavigationExecutor(interaction)
+
+
+class TestNavigationKeyOwnership(unittest.TestCase):
+    """导航真实按键纳入任务所有权：只能由按下它的任务释放。"""
+
+    def setUp(self):
+        self.state = new_state()
+        self.window = FakeWindow(self.state)
+        self.interaction = CursorSyncBackground(FakeCapture(), self.window)
+        self.first = _NavigationOwner(self.window, self.interaction)
+        self.second = _NavigationOwner(self.window, self.interaction)
+        self.controller = Mock()
+        patches = [
+            patch.object(navigation, "_controller", return_value=self.controller),
+            patch.object(navigation.time, "sleep"),
+        ]
+        for item in patches:
+            item.start()
+            self.addCleanup(item.stop)
+        self.addCleanup(navigation._held_keys.clear)
+        self.addCleanup(navigation._held_owners.clear)
+
+    def test_press_registers_key_in_ledger_for_the_pressing_task(self):
+        press_navigation_key(self.first, "W", "message")
+        self.assertEqual(
+            held_controls(self.first.executor), frozenset({("key", "w")}),
+        )
+        self.assertEqual(held_controls(self.second.executor), frozenset())
+
+    def test_other_task_cannot_release_a_key_pressed_by_first(self):
+        press_navigation_key(self.first, "w", "message")
+        self.assertFalse(release_navigation_key("w", owner=self.second))
+        self.controller.release.assert_not_called()
+        self.assertIn("w", navigation._held_keys)
+        self.assertEqual(
+            held_controls(self.first.executor), frozenset({("key", "w")}),
+        )
+        self.assertTrue(release_navigation_key("w", owner=self.first))
+        self.controller.release.assert_called_once_with("w")
+        self.assertNotIn("w", navigation._held_keys)
+        self.assertEqual(held_controls(self.first.executor), frozenset())
+        self.assertFalse(release_navigation_key("w", owner=self.first))
+        self.assertEqual(self.controller.release.call_count, 1)
+
+    def test_hold_releases_its_own_key_and_ledger(self):
+        hold_navigation_key(self.first, "w", 0.3, "message", after_sleep=0.08)
+        self.controller.press.assert_called_once_with("w")
+        self.controller.release.assert_called_once_with("w")
+        self.assertNotIn("w", navigation._held_keys)
+        self.assertEqual(held_controls(self.first.executor), frozenset())
+
+    def test_ownerless_release_still_works_for_legacy_callers(self):
+        press_navigation_key(self.first, "a", "message")
+        self.assertTrue(release_navigation_key("a"))
+        self.controller.release.assert_called_once_with("a")
+        self.assertEqual(held_controls(self.first.executor), frozenset())
+
+    def test_activation_failure_does_not_register_ownership(self):
+        self.state["bring_result"] = False
+        with self.assertRaises(RuntimeError):
+            press_navigation_key(self.first, "w", "message")
+        self.controller.press.assert_not_called()
+        self.assertEqual(held_controls(self.first.executor), frozenset())
+        self.assertNotIn("w", navigation._held_keys)
 
 
 if __name__ == "__main__":

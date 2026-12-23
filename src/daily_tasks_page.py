@@ -24,6 +24,7 @@ from src.daily_plan import (
 from src.daily_plan_panel import DailyPlanPanel, DailyOverviewRow, Separator, _tr
 from src.daily_gift_panel import DailyGiftOptions
 from src.daily_training_panel import DailyTrainingOptions
+from src.game_close import CLOSE_AFTER_DAILY_KEY
 from src.task_icons import task_icon
 from src import training_options, training_queue
 from src.ui_dialogs import confirm_dialog as _confirm_dialog
@@ -87,6 +88,7 @@ class DailyTasksPage(CustomTab):
         self._disposed = False
         self._syncing_select_all = False
         self._syncing_read_only = False
+        self._syncing_close_game = False
 
         self._build_ui()
         self._apply_theme()
@@ -196,6 +198,14 @@ class DailyTasksPage(CustomTab):
         self.read_only_checkbox.setObjectName("dailyReadOnlyPreview")
         self.read_only_checkbox.stateChanged.connect(self._on_read_only_changed)
         detail.addWidget(self.read_only_checkbox)
+        self.close_game_checkbox = QCheckBox(
+            _tr("日常全部完成后关闭游戏",
+                "Close the game after all daily steps finish"),
+            self.detail_card,
+        )
+        self.close_game_checkbox.setObjectName("dailyCloseGameAfterRun")
+        self.close_game_checkbox.stateChanged.connect(self._on_close_game_changed)
+        detail.addWidget(self.close_game_checkbox)
         detail.addWidget(Separator(self.detail_card, spacing=8))
         self.action_bar = QFrame(self.detail_card)
         self.action_bar.setObjectName("dailyActionBar")
@@ -391,6 +401,28 @@ class DailyTasksPage(CustomTab):
                 "When checked, only City Estate is checked; no rewards are claimed and Auto Training is skipped.",
             ),
         )
+        close_game = bool(plan.config.get(CLOSE_AFTER_DAILY_KEY, False))
+        if self.close_game_checkbox.isChecked() != close_game:
+            self._syncing_close_game = True
+            try:
+                blocker = QSignalBlocker(self.close_game_checkbox)
+                self.close_game_checkbox.setChecked(close_game)
+                del blocker
+            finally:
+                self._syncing_close_game = False
+        _sync_enabled(self.close_game_checkbox, editing)
+        _sync_tooltip(
+            self.close_game_checkbox,
+            lock_reason if not editing else _tr(
+                "默认关闭。开启后仅在整轮日常完成并确认回到世界 HUD 时，"
+                "向本次 ok-spa 启动的游戏进程发送正常关闭请求；"
+                "不会触碰此前已在运行的游戏，强制结束仍在任务详细设置中单独开启。",
+                "Off by default. When enabled, only after the whole daily run completes "
+                "and the world HUD is confirmed does this ok-spa run ask the game process "
+                "it started to close normally. A game that was already running is never "
+                "touched; force termination remains a separate advanced task setting.",
+            ),
+        )
 
         enabled_count = len(self._effective_steps())
         if enabled_count == len(DAILY_STEPS):
@@ -568,6 +600,17 @@ class DailyTasksPage(CustomTab):
         )
         self._refresh()
 
+    def _on_close_game_changed(self, state) -> None:
+        if self._syncing_close_game or self._plan is None:
+            return
+        task = self._task
+        if task is None or self._is_busy(task):
+            return
+        self._plan.config[CLOSE_AFTER_DAILY_KEY] = (
+            Qt.CheckState(state) == Qt.CheckState.Checked
+        )
+        self._refresh()
+
     def _on_reset_plan(self) -> None:
         task = self._task
         if task is None or self._plan is None or self._is_busy(task):
@@ -579,9 +622,9 @@ class DailyTasksPage(CustomTab):
             _tr("恢复默认日常计划", "Reset daily plan"),
             _tr(
                 "把八个步骤的开关和执行顺序恢复为默认值？"
-                "只读、历练和同谋赠礼的详细设置不会改变。",
+                "只读、完成后关闭游戏、历练和同谋赠礼的详细设置不会改变。",
                 "Restore the eight step switches and their order to defaults? "
-                "Read Only, training and partner gift settings stay unchanged.",
+                "Read Only, post-daily shutdown, training and partner gift settings stay unchanged.",
             ),
             _tr("恢复默认", "Reset"),
         ):
