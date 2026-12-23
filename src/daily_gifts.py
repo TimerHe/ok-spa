@@ -10,6 +10,7 @@ from src.pending_charges import default_ledger
 
 class GiftRunner(DailyRewardsRunner):
     PROFILE_TIMEOUT = 20
+    SEEK_DELAY = .15
 
     def __init__(self, session, reader=None, ledger=None, **kwargs):
         super().__init__(session, reader=reader or GiftReader(getattr(session, "task", None)), **kwargs)
@@ -70,7 +71,7 @@ class GiftRunner(DailyRewardsRunner):
                     return page
                 seen.add(page.name)
                 self._press(key)
-                self._wait(.45)
+                self._wait(self.SEEK_DELAY)
                 page = self._see("profile", timeout=self.PROFILE_TIMEOUT)
             if page.name == name:
                 return page

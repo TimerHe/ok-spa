@@ -131,8 +131,14 @@ class GiftReader(RewardsReader):
         at = words.point
         if not at("默契等级", 454, 182, 55, 22):
             return None
-        name = words.match(r"([\u4e00-\u9fff·]{1,12})", 125, 52, 80, 12)
-        if not name or not at(name, 270, 216, 95, 22):
+        # Read the large name in the portrait panel first (the one the user
+        # sees next to the arrow). Cross-check the small header name when it
+        # is readable; a hidden/blurred header must not reject the profile.
+        name = words.match(r"([\u4e00-\u9fff·]{1,12})", 270, 216, 95, 22)
+        if not name:
+            return None
+        header = words.match(r"([\u4e00-\u9fff·]{1,12})", 125, 52, 80, 12)
+        if header and header != name:
             return None
         threshold = (.92 if not soft else self.PROFILE_LEVEL_SOFT_THRESHOLD)
         level = self._level(frame, (410, 194, 501, 278), threshold=threshold)

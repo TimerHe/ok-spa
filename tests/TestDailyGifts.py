@@ -120,6 +120,8 @@ class TestDailyGifts(TestCase):
         self.assertTrue(result.success, result.report)
         self.assertEqual(replay.actions[2:4], ["e", "q"])
         self.assertNotIn((547, 192), replay.actions)
+        # Name mismatch drives E/Q quickly; no long settle between presses.
+        self.assertLessEqual(replay.runner.SEEK_DELAY, .2)
 
     def test_mismatch_never_confirms(self):
         for page in (OFFICE, VISITOR, BAG):
@@ -326,4 +328,22 @@ class TestGiftReader(TestCase):
         self.assertIn((False, reader.PROFILE_SOFT_THRESHOLD), calls)
         level.clear()
         calls.clear()
+        self.assertIsNone(reader.read(frame))
+
+    def test_profile_reads_large_name_first_and_rejects_conflicting_header(self):
+        reader = GiftReader(templates=Mock())
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        labels = [("默契等级", 460, 188), ("考狄莱", 270, 216), ("赠礼", 570, 168)]
+        level = [("1", 460, 230)]
+
+        def fake_words(frame, *args, **kwargs):
+            if kwargs.get("scale") == 3:
+                return level
+            return labels
+
+        reader.words = fake_words
+        # Header name hidden/blurred: the large portrait name still identifies
+        # the partner so E/Q comparison uses the text the user sees.
+        self.assertEqual(reader.read(frame), Page("profile", "考狄莱", 1))
+        labels.append(("法索", 120, 55))
         self.assertIsNone(reader.read(frame))
