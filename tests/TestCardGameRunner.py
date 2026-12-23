@@ -16,7 +16,7 @@ from ok.task.exceptions import FinishedException, TaskDisabledException
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from src.cardgame import advise, runner
+from src.cardgame import advise, pilot, runner
 from src.cardgame.runner import CardGameExit, CardGameRunner, DISC_BTN, FIX, PLAY_BTN
 
 
@@ -972,7 +972,7 @@ class PilotInvariantTests(RunnerTestBase):
              mock.patch.object(r, "_num", side_effect=[100, 500]), \
              mock.patch.object(r, "_read_num", side_effect=[500, 100]), \
              mock.patch.object(r, "_money", return_value=10), \
-             mock.patch.object(runner.planner, "choose", return_value=("play", [1], best)):
+             mock.patch.object(pilot.decision, "choose_play", return_value=("play", [1], best)):
             with self.assertRaisesRegex(CardGameExit, "手牌变化"):
                 r._pilot_hand([], {"round": "1/5"})
         self.assertEqual(self.s.clicks, [])
@@ -1174,7 +1174,7 @@ class HandAndActionGuardTests(RunnerTestBase):
         r = self._runner()
         cards = hand_cards(5)
         with mock.patch.object(r, "_hand", return_value=(self.s.frame, cards)), \
-             mock.patch.object(runner.planner, "choose") as choose:
+             mock.patch.object(pilot.decision, "choose_play") as choose:
             r._pilot_hand([L("6/12", 965, 1005)], {"round": "1/5"})
         choose.assert_not_called()
         self.assertEqual(r.st["unsure"], 1)
@@ -1193,7 +1193,7 @@ class HandAndActionGuardTests(RunnerTestBase):
              mock.patch.object(r, "_num", side_effect=[100, 500]), \
              mock.patch.object(r, "_read_num", side_effect=[499, 500, 499, 500, 100]) as reread, \
              mock.patch.object(r, "_money", return_value=10), \
-             mock.patch.object(runner.planner, "choose", return_value=("play", [1], best)):
+             mock.patch.object(pilot.decision, "choose_play", return_value=("play", [1], best)):
             r._pilot_hand([], {"round": "1/5"})
         self.assertEqual(
             reread.call_args_list,
@@ -1214,7 +1214,7 @@ class HandAndActionGuardTests(RunnerTestBase):
              mock.patch.object(r, "_num", side_effect=[100, 500]), \
              mock.patch.object(r, "_read_num", side_effect=[500, 100]), \
              mock.patch.object(r, "_money", return_value=10), \
-             mock.patch.object(runner.planner, "choose", return_value=("discard", [1, 1], best)):
+             mock.patch.object(pilot.decision, "choose_play", return_value=("discard", [1, 1], best)):
             with self.assertRaisesRegex(CardGameExit, "选牌指令异常，未点击"):
                 r._pilot_hand([], {"round": "1/5"})
         select.assert_not_called()
@@ -1236,7 +1236,7 @@ class HandAndActionGuardTests(RunnerTestBase):
              mock.patch.object(r, "_num", side_effect=[100, 500]), \
              mock.patch.object(r, "_read_num", side_effect=[500, 100]), \
              mock.patch.object(r, "_money", return_value=10), \
-             mock.patch.object(runner.planner, "choose", return_value=("play", [1], best)):
+             mock.patch.object(pilot.decision, "choose_play", return_value=("play", [1], best)):
             with self.assertRaisesRegex(CardGameExit, "手牌变化"):
                 r._pilot_hand([], {"round": "1/5"})
         select.assert_not_called()
