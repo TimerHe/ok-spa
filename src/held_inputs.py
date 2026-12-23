@@ -89,8 +89,31 @@ def _take_pause_listeners(executor):
         return []
 
 
+def _owner_still_holds(interaction, kind, name):
+    """Whether an ownership-aware backend still reports this control as held.
+
+    Only backends exposing ``input_ownership()`` (the CursorSync family) can
+    answer this; everything else returns ``False`` so legacy behaviour is kept.
+    """
+    view = getattr(interaction, "input_ownership", None)
+    if not callable(view):
+        return False
+    try:
+        ownership = view()
+        if kind == "mouse":
+            return bool(ownership.owns_mouse(name))
+        return bool(ownership.owns_key(name))
+    except Exception:
+        return False
+
+
 def release_held_inputs(executor, *, run_listeners=True):
-    """Best-effort release of every sustained hold owned by this executor."""
+    """Best-effort release of every sustained hold owned by this executor.
+
+    A control the backend still reports as held (or whose release raised) stays
+    tracked so a later pause/stop pass can retry it; only a confirmed release
+    drops it from the ledger.
+    """
     if executor is None:
         return 0
     with _lock:
@@ -100,16 +123,26 @@ def release_held_inputs(executor, *, run_listeners=True):
             entries = []
     interaction = getattr(executor, "interaction", None)
     released = 0
+    retry = []
     # A set has no stable iteration order.  Release mouse buttons before keys
     # so a focus change stops held attack/aim input deterministically.
     for kind, name in sorted(entries, key=lambda item: (item[0] != "mouse", item[1])):
         try:
             # Backend-specific release calls live in the ok-script compat
             # adapter; this module only knows which controls are still held.
-            if force_release_input(interaction, kind, name):
+            if force_release_input(interaction, kind, name, owner=executor):
                 released += 1
+            elif _owner_still_holds(interaction, kind, name):
+                retry.append((kind, name))
         except Exception as exc:
             logger.warning(f"could not release tracked {kind} {name} on focus loss: {exc}")
+            retry.append((kind, name))
+    if retry:
+        with _lock:
+            try:
+                _held.setdefault(executor, set()).update(retry)
+            except (TypeError, AttributeError):
+                pass
     if run_listeners:
         for callback in _take_pause_listeners(executor):
             try:

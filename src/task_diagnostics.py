@@ -97,6 +97,41 @@ def _result_value(result):
     return type(result).__name__
 
 
+def _input_ownership(task):
+    """Return the backend's read-only input ownership snapshot, or None.
+
+    Backends without ``input_ownership`` (e.g. plain Pynput/PyDirect) keep the
+    old "a call without an exception means the control is held" behaviour.
+    """
+    executor = getattr(task, "executor", None) or task
+    interaction = getattr(executor, "interaction", None)
+    snapshot = getattr(interaction, "input_ownership", None)
+    if not callable(snapshot):
+        return None
+    try:
+        return snapshot()
+    except Exception:
+        return None
+
+
+def _still_owned(task, kind, name):
+    """Tri-state ownership answer: True/False from the backend, None if unknown.
+
+    ``None`` (no ownership view, or the view failed) means the call is tracked
+    by its return/exception alone: mark held after a call that returned and
+    mark released after a call that returned, as backends always did.
+    """
+    snapshot = _input_ownership(task)
+    if snapshot is None:
+        return None
+    try:
+        if kind == "mouse":
+            return bool(snapshot.owns_mouse(name))
+        return bool(snapshot.owns_key(name))
+    except Exception:
+        return None
+
+
 def _wrap_run(original):
     def failure_site(exc):
         """Innermost frame outside this module: relative file, line and function."""
@@ -304,7 +339,10 @@ class TaskDiagnosticsMixin:
                 error=str(exc),
             )
             raise
-        mark_held(self, "mouse", button)
+        # 只登记后端实际按下的键：CursorSync 投递失败/窗口无效时返回 False
+        # 且不会持有该键；不支持所有权快照的后端保持原行为。
+        if _still_owned(self, "mouse", button) is not False:
+            mark_held(self, "mouse", button)
         record_diagnostic(
             self,
             "input",
@@ -333,7 +371,8 @@ class TaskDiagnosticsMixin:
                 error=str(exc),
             )
             raise
-        mark_released(self, "mouse", button)
+        if _still_owned(self, "mouse", button) is not True:
+            mark_released(self, "mouse", button)
         record_diagnostic(
             self,
             "input",
@@ -389,7 +428,8 @@ class TaskDiagnosticsMixin:
             )
             raise
         if key is not None:
-            mark_held(self, "key", key)
+            if _still_owned(self, "key", key) is not False:
+                mark_held(self, "key", key)
         record_diagnostic(
             self,
             "input",
@@ -417,7 +457,8 @@ class TaskDiagnosticsMixin:
             )
             raise
         if key is not None:
-            mark_released(self, "key", key)
+            if _still_owned(self, "key", key) is not True:
+                mark_released(self, "key", key)
         record_diagnostic(
             self,
             "input",
