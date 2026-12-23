@@ -101,10 +101,26 @@ For your first runs, keep read-only mode on and compare the forecast and balance
 
 Upgrades append this disabled step without rearranging existing steps. Open **Configure partners and gifts**, search by partner or preferred gift, add recipients, reorder them with the arrows and choose daily totals of 1–3 (default 3). Save, enable the step and turn off Read Only. An empty list or Read Only skips this step.
 
-![Partner gift settings](../partner-gifts.png)
+### Choose gift tiers
 
-- The routine uses Esc and E/Q to check profiles. It skips rapport 10, checks the name before confirming an office transfer and verifies the visitor again.
-- Blue inventory gifts come first. Disable blue for preferred gifts only. Purple and individually authorized gold gifts must be visible, marked with a heart and match the allowed name.
-- Each submission sends one. Remaining capacity of 2/3 means one already counts toward today's target. Wait through the animation and check both counters decreased by one twice on consecutive frames. The top-right close button exits at the target, zero personal or shared capacity, or maximum rapport. An uncertain submission stops with a review ID and is never retried automatically.
-- Missing stock is skipped unless restocking and a positive run budget are set. Insider Exchange must show zero owned, the right item, tier, sufficient Antique Coins, quantity one and the expected price. Both the debit and inventory gain must match. Blue gifts are never purchased.
-- [Rules](https://silverpalace.life/zh-hans/database/rules/) and [preferences and prices](https://silvernia.dev/zh-tw/guides/gifts/) are references. Simplified Chinese 16:9 only. Offline replay used 1920×1080 frames. Blue gifts, zero capacity and the shop have synthetic coverage only. Live timing and store layout remain unverified.
+New recipients default to purple only. Select both **Purple** and **Gold** to use gold when purple runs out. Select only **Gold** to skip purple. The routine uses visible, available inventory and never sends blue gifts.
+
+**Review each recipient after upgrading.** Previously selected items now enable their entire tier. Blue entries are ignored. Other items of an enabled tier can be sent even without a heart or a matching item name.
+
+### Order and progress
+
+The routine visits recipients in order, skipping locked partners and those at rapport 10. It checks the name on the office prompt even when the text wraps. If the interaction key points to Interact, the routine scrolls down until Talk is selected before pressing the key and opening Send Gifts.
+
+Earlier gifts count toward the daily target. Each batch is capped at three and respects both personal and shared limits. With a target of three, both tiers enabled and enough shared capacity:
+
+| Remaining capacity | Action |
+| --- | --- |
+| 3/3 | Select up to three. For example, send one purple and two gold gifts together. |
+| 2/3 or 1/3 | Send up to two or one more, respectively. |
+| 0/3 | Close the gift screen and move to the next recipient. |
+
+After sending, the routine closes any gift dialogue with the top-right button and checks that both counters dropped by the batch size. Daily Tasks shows today's confirmed totals in recipient order. An uncertain submission stops the routine without retrying. Check the review ID in the report.
+
+Missing stock is skipped by default. Restocking requires a separate switch and a positive budget. Insider Exchange must show the expected item, tier, price, zero stock, sufficient balance and a quantity of one. The routine verifies both the debit and the inventory gain before returning.
+
+Recognition supports Simplified Chinese at 16:9 only. The full multi-recipient flow and shop layout still need live verification. See [rules](https://silverpalace.life/zh-hans/database/rules/) and [preferences and prices](https://silvernia.dev/zh-tw/guides/gifts/).
