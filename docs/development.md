@@ -294,8 +294,14 @@ ok-script 3.0.31 没有公开的子会话扩展点，`src/child_session_python.p
 `.github/workflows/pr_agent_first_pass.yml` 用 [The-PR-Agent/pr-agent](https://github.com/The-PR-Agent/pr-agent)（钉在 v0.51.0 的提交）在每次向 PR 推送新提交时跑一遍浅层初审。它只维护一条汇总评论：不投 approve / request-changes，不刷行内评论，也不改 PR 分支。工作流用 `pull_request_target` 读取仓库 Secret，但没有 checkout，PR-Agent 只通过 GitHub API 读 diff，不会执行 PR 里的代码。草稿和机器人推送会跳过，同一 PR 的新推送会取消上一轮还没跑完的初审。
 
 
-公开仓库上 GitHub 默认会拦截 `pull_request_target`：仓库需要在 Settings → Actions → Policies 配置一条生效中的 Actions policy，只对 `.github/workflows/pr_agent_first_pass.yml` 允许 `pull_request_target` 事件（本仓库已配置）；缺少这条策略时运行会在启动前以 `startup_failure` 失败，不会创建 job，也不会留下评论。Fork 后自建仓库或重命名该工作流时同样需要更新这条策略。
+公开仓库上 GitHub 默认会拦截 `pull_request_target`：仓库需要在 Settings → Actions → Policies 配置一条生效中的 Actions policy，只对 `.github/workflows/pr_agent_first_pass.yml` 和 `.github/workflows/issue_closing_reminder.yml` 允许 `pull_request_target` 事件（本仓库已配置）；缺少这条策略时运行会在启动前以 `startup_failure` 失败，不会创建 job，也不会留下评论。Fork 后自建仓库或重命名这两个工作流时同样需要更新这条策略。
 工作流按 OpenAI 兼容协议调用蚂蚁数科 MaaS 端点（`https://maas-api.antdigital.com/v1`）上的 `deepseek-v4.1-flash-1214` 模型；需要在仓库 Settings → Secrets and variables → Actions 配置 `ANT_MAAS_API_KEY`，未配置时工作流只给一条警告并跳过，不会失败。正式结论仍由维护者（或定时深审任务）给出；深审前先读这条初审评论，避免重复它已指出的问题。换模型、换端点或改初审提示词时改工作流里的 `CONFIG__MODEL`、`OPENAI__API_BASE`、`PR_REVIEWER__EXTRA_INSTRUCTIONS` 等环境变量；端点、密钥等主机配置以及环境变量优先级都高于 PR 分支里的 `.pr_agent.toml`，不要靠提交配置文件来调。初审评论整体使用简体中文：工作流设置 `CONFIG__RESPONSE_LANGUAGE=zh-CN`，模型输出与 PR-Agent 固定文案（标签、状态行、已解决条目等）都走中文，标题由 `PR_REVIEWER__REVIEW_HEADING` 指定；改回英文只需把前者改回 `en-US`。无论模型怎么回，初审都只给建议，正式结论仍由维护者给出。
+
+## Issue 关联与自动关闭
+
+PR 完整解决某个 issue 时，请在 PR 描述里写 `Closes #N`；`Fixes #N`、`Resolves #N` 及对应的过去式也受支持，多个 issue 需为每个各写一次完整关键词（如 `Closes #12, closes #13`）。GitHub 只在 PR **合并进默认分支**时解析描述里的关闭关键词并自动关闭对应 issue；只写 `Part of #N`、`Related #N` 或正文提到 `#N` 都不会关闭。`Part of #N` 只用于确实只完成部分工作的 PR，完整交付时不要使用。
+
+`.github/workflows/issue_closing_reminder.yml` 会在 PR 描述（`opened` / `reopened` / `edited` / `ready_for_review`）引用了本仓库仍打开的 issue、却没有用关闭关键词覆盖它时，在该 PR 上维护一条中文提醒评论（同一 PR 只保留一条）；把描述改成 `Closes #N` 后提醒会自动更新或删除。它只处理目标分支为默认分支且非草稿的 PR，以 `pull_request_target` 触发并显式 checkout 默认分支，只执行默认分支上的 `tools/issue_link_reminder.py`，不读取或执行 PR 分支的代码；公开仓库需要把该工作流加入上述 Actions policy 的允许路径。
 
 ## 提交前检查
 

@@ -1,0 +1,33 @@
+name: Issue closing reminder
+
+# 提醒 PR 作者：描述引用了仍打开的 issue、却没有关闭关键词时，合并后 GitHub 不会自动关闭该 issue。
+# 用 pull_request_target 才能拿到可评论的仓库 token；显式 checkout 默认分支（不是 PR head），
+# 只运行默认分支上的 tools/issue_link_reminder.py，不读取 PR 分支里的任何代码。
+# 说明见 docs/development.md「Issue 关联与自动关闭」。
+on:
+  pull_request_target:
+    types: [opened, reopened, edited, ready_for_review]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: issue-closing-reminder-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  remind:
+    if: github.event.pull_request.draft == false && github.event.sender.type != 'Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Remind about closing keywords
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 tools/issue_link_reminder.py

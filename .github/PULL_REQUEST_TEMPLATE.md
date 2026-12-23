@@ -2,7 +2,7 @@
 
 <!-- 简述要解决的问题、核心改动和必要的设计取舍；一个 PR 尽量聚焦一个议题。 / Briefly describe the problem, key changes, and trade-offs; keep each PR focused. -->
 
-Related issue: <!-- 完整完成写 Closes #123，部分交付写 Part of #123；没有可删除此行 / e.g. Closes #123 when complete or Part of #123 for partial delivery; remove this line if none -->
+Related issue: <!-- 完整解决某个 issue 请用关闭关键词 `Closes #123`（合并进默认分支后会自动关闭它，`Fixes` / `Resolves` 也可以）；只有确实只完成一部分时才写 `Part of #123`（不会自动关闭）。多个 issue 每个都要写完整关键词，如 `Closes #12, closes #13`；没有对应 issue 删除本行。漏写关闭关键词时，Issue closing reminder 工作流会在 PR 上留下提醒。 / Use a closing keyword such as `Closes #123` when this PR fully resolves an issue (`Fixes` / `Resolves` also work; GitHub auto-closes it on merge into the default branch). Use `Part of #123` only for partial delivery (it does not auto-close). Repeat the full keyword for each issue, e.g. `Closes #12, closes #13`; delete this line if none. The Issue closing reminder workflow will remind you on the PR if a closing keyword is missing. -->
 
 ## 验证情况 / Verification
 
