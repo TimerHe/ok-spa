@@ -9,7 +9,8 @@ reserve; no stamina is bought and no skipped entry is replaced with another.
 
 The stamina estimate shown before a run is a plan, not a guarantee: it assumes
 every earlier entry finishes its planned runs and the single-claim price stays
-30 stamina (60 when doubled).  The runner snapshots that policy and the plan in
+30 stamina (60 when doubled; weekly 重案回顾 entries always claim the single
+60-stamina reward regardless of the multiplier setting).  The runner snapshots that policy and the plan in
 its report.  When an indirect dungeon has no travel button and no input was
     sent yet, the runner closes the detail page with the configured Back key and
     confirms the world HUD before the queue may continue with the next entry.
@@ -28,6 +29,7 @@ from dataclasses import dataclass, field
 from src.daily_rewards import STOPPED_MESSAGE
 from src.task_control import is_task_cancel, task_is_disabled
 from src.training import TrainingReport, TrainingRunner
+from src.training_reader import training_unit
 from src.training_options import (
     SUPPORTED_CATEGORIES, TRAINING_CLAIM_MULTIPLIERS,
     TRAINING_COMBAT_TIMEOUT_DEFAULT, TRAINING_COMBAT_TIMEOUT_MAX,
@@ -204,7 +206,11 @@ def estimate_queue(items, policy):
     entries = []
     total_min = total_max = planned = 0
     for index, item in enumerate(items, 1):
-        low, high = item.rounds * per_min, item.rounds * per_max
+        if training_unit(item.dungeon) == TRAINING_STAMINA_UNIT:
+            low, high = item.rounds * per_min, item.rounds * per_max
+        else:
+            # 重案回顾没有双倍选项：无论队列倍率如何，每场固定消耗 60 精力。
+            low = high = item.rounds * training_unit(item.dungeon)
         entries.append(QueueEntryEstimate(
             index=index, label=item.label, category=item.category,
             dungeon=item.dungeon, planned_runs=item.rounds,

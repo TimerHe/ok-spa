@@ -24,12 +24,10 @@ TRAINING_GROUPS = {
     "重案回顾": ("永恒与瞬息", "告别与焚毁"),
 }
 TRAINING_DUNGEONS = tuple(name for names in TRAINING_GROUPS.values() for name in names)
-# The two weekly dungeons open a separate party flow and are not offered.  The
-# remaining 20 are the cards the automatic selection flow has 16:9 templates
-# and reward-page calibration for.
-TRAINING_DUNGEON_OPTIONS = tuple(
-    name for group, names in TRAINING_GROUPS.items() if group != "重案回顾" for name in names
-)
+# All 22 cards, including the two weekly review dungeons.  The weekly ones open
+# a separate party flow, cost 60 stamina per single claim and are recognised by
+# OCR (see training_flow); the other 20 also have 16:9 card templates.
+TRAINING_DUNGEON_OPTIONS = tuple(name for names in TRAINING_GROUPS.values() for name in names)
 
 
 def training_group(name):

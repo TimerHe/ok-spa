@@ -10,8 +10,10 @@ Each claim is verified by its receipt and :class:`TrainingBudget` decides
 single/double rewards and when to stop.  Before a claim click is sent the
 planned charge is written to a durable pending ledger (:mod:`src.pending_charges`);
 a click whose receipt cannot be verified blocks later training until the
-player checks the game and archives that single record.  No stamina refill,
-team change or weekly-boss flow is performed.
+player checks the game and archives that single record.  No stamina refill or
+team change is performed: ``重案回顾`` dungeons use the current party, always
+claim the single 60-stamina reward and stop when the weekly attempt count is
+exhausted.
 """
 from dataclasses import dataclass, field
 
@@ -22,9 +24,11 @@ from src.pending_charges import (PendingChargeError, PendingChargeLedger,
                                  default_ledger)
 from src.task_control import is_task_cancel, task_is_disabled
 from src.training_budget import TrainingBudget, TrainingBudgetError
-from src.training_flow import TrainingFlow, TrainingSkip, TrainingTargetUnavailable
+from src.training_flow import (TrainingExhausted, TrainingFlow, TrainingSkip,
+                               TrainingTargetUnavailable)
 from src.training_options import GOAL_CHOOSE, GOAL_MATERIALS
-from src.training_reader import TRAINING_DUNGEON_OPTIONS, TrainingReader, TrainingReceipt
+from src.training_reader import (TRAINING_DUNGEON_OPTIONS, TrainingReader, TrainingReceipt,
+                                 training_group)
 
 # Distinguishes "follow-goal with no material category" (an explicit
 # ``goal_material=None`` from the daily task) from a caller that forgot to
@@ -109,6 +113,9 @@ class TrainingRunner(DailyRewardsRunner):
         elif dungeon not in TRAINING_DUNGEON_OPTIONS:
             raise ValueError("Choose a supported training dungeon first")
         self.selected_dungeon = dungeon
+        # 重案回顾每周有独立的可收取次数，单倍 60 精力，领奖页没有 x2 选项也没有
+        # 结算页「再来一次」；预算固定按单倍/60 规划，结算后重新从列表进场。
+        self.weekly = bool(dungeon) and training_group(dungeon) == "重案回顾"
         # 跟随培养目标模式（dungeon=None）即使未指定材料分类也可以运行。
         self.follow_goal = dungeon is None
         self.goal_material = goal_material if dungeon is None else None
@@ -122,7 +129,9 @@ class TrainingRunner(DailyRewardsRunner):
         super().__init__(session, reader=TrainingReader(task=task),
                          stability_timeout=stability_timeout, poll=.35,
                          sections=("training",))
-        self.budget = TrainingBudget(mode, limit_runs, multiplier, 30, reserve=reserve)
+        self.budget = TrainingBudget(
+            mode, limit_runs, "1x" if self.weekly else multiplier,
+            60 if self.weekly else 30, reserve=reserve)
         self.journal = journal if journal is not None else default_ledger()
         self.combat_timeout = float(combat_timeout)
         self.poll = float(poll)
@@ -215,7 +224,10 @@ class TrainingRunner(DailyRewardsRunner):
         return available_before_claim - charge.points
 
     def _claim_once(self, list_view, charge, baseline, *, retry_from=None):
-        desired = "double" if charge.doubled else "single"
+        if self.weekly:
+            desired = "weekly_single"
+        else:
+            desired = "double" if charge.doubled else "single"
         if retry_from is None:
             claim, base = self.flow.enter_and_reach_claim(
                 list_view, limit=charge.points, baseline=baseline,
@@ -228,7 +240,8 @@ class TrainingRunner(DailyRewardsRunner):
                 combat_timeout=self.combat_timeout)
         self._started_input = True
         self.report.started_battles += 1
-        if claim.page in ("result", "single", "double") and claim.page != desired and base == baseline:
+        if (claim.page in ("result", "single", "double", "weekly_single")
+                and claim.page != desired and base == baseline):
             # Reaching a settlement page without observing the claim prompt is
             # not a receipt for our planned charge.  Stop without recording a claim.
             if claim.page == "result":
@@ -312,7 +325,7 @@ class TrainingRunner(DailyRewardsRunner):
         try:
             result = self.flow.wait(
                 {"result"}, 14, reason="未确认历练结算页，不再重试。",
-                reward=True, expected=desired)
+                reward=True, expected=None if self.weekly else desired)
         except RewardsError as exc:
             if getattr(exc, "code", "") == "stopped":
                 self.budget.abandon_unconfirmed()
@@ -412,7 +425,7 @@ class TrainingRunner(DailyRewardsRunner):
                         self._exit_result(retry_from)
                         retry_from = None
                         in_panel = False
-                    if in_panel and self.budget.reserve > 0:
+                    if in_panel and (self.budget.reserve > 0 or self.weekly):
                         self._leave_panel()
                         in_panel = False
                     if not self.budget.finished(baseline):
@@ -447,9 +460,44 @@ class TrainingRunner(DailyRewardsRunner):
                     self.budget.abandon_unconfirmed()
                     skip_exc = exc
                     break
+                except TrainingExhausted as exc:
+                    # 本周可收取次数已用尽：没有进入也没有点击领取，安全回到世界。
+                    self.budget.abandon_unconfirmed()
+                    self._leave_panel()
+                    in_panel = False
+                    if self.report.confirmed_runs == 0:
+                        skipped = True
+                        self.report.outcome = "skipped"
+                    self.report.reason = f"{exc}；已退回世界主界面。"
+                    self._note(str(exc))
+                    break
                 except TrainingSkip as exc:
                     self.budget.abandon_unconfirmed()
                     raise RewardsError(str(exc), code="training_skip") from exc
+                if self.weekly:
+                    # 重案回顾没有「再来一次」按钮：结算确认后回到详情页并退出到世界，
+                    # 再从列表重新进入，读取本周剩余次数与最新精力后继续下一场。
+                    self._exit_result(result)
+                    in_panel = False
+                    retry_from = None
+                    if self.budget.finished(available_after):
+                        break
+                    if not self.budget.can_afford_next(available_after):
+                        raise RewardsError(
+                            f"Training target not reached: {self.budget.confirmed_runs} of "
+                            f"{self.budget.limit_runs} run(s) verified; {available_after} stamina "
+                            f"cannot pay the next selected bill with {self.budget.reserve} reserved; "
+                            "stopped before the next fight.",
+                            code="training_budget")
+                    next_dungeon = self._next_goal_target()
+                    if next_dungeon is not None and next_dungeon != self.selected_dungeon:
+                        self._switch_goal_target(next_dungeon)
+                    list_view = self.flow.goto_list()
+                    in_panel = True
+                    baseline = list_view.energy
+                    self._note(
+                        "Training · 重案回顾没有再来一次按钮，已重新打开历练列表并确认精力")
+                    continue
                 if self.budget.reserve > 0:
                     # With a stamina reserve the result page's Retry button is
                     # never used.  Exit through the world HUD and re-read the

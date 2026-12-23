@@ -64,6 +64,13 @@ _TABS = {
     "行装整顿": ("gear", 618),
     "手法积累": ("catalog_method", 716),
 }
+# 重案回顾（周本）：左侧页签用 OCR 定位，详情页与普通副本同栅格但整体低
+# 31 像素（录屏 1920x1080 标定），并有独立的「本周可收取奖励次数」读数。
+_WEEKLY_CATEGORY = "重案回顾"
+_WEEKLY_DUNGEONS = TRAINING_GROUPS[_WEEKLY_CATEGORY]
+_WEEKLY_LEVEL_OFFSET = 31
+_WEEKLY_TAB_POINT = (350, 775)
+_WEEKLY_ATTEMPTS = re.compile(r"本周可收取奖励次数:?(\d+)/(\d+)")
 # The title and the four category labels are drawn over the blurred training
 # backdrop.  On a real 2560x1440 WGC frame (and its 1280x720..2304x1296
 # rescales) the title scored 0.882-0.898 and the unselected tabs 0.756-0.836,
@@ -147,6 +154,10 @@ class TrainingTargetUnavailable(TrainingSkip):
     """
 
 
+class TrainingExhausted(TrainingSkip):
+    """重案回顾本周可收取奖励次数已经用尽，未进入或领奖。"""
+
+
 @dataclass(frozen=True)
 class Scene:
     page: str = "unknown"
@@ -164,6 +175,8 @@ class Scene:
     # Secondary action on the result page.  Its template position can jitter,
     # and the exit button remains the primary point for leaving the dungeon.
     retry: tuple | None = field(default=None, compare=False)
+    # 重案回顾详情页的本周可收取奖励次数剩余值（如 2/3 读作 2）。
+    attempts: int | None = None
 
 
 @dataclass
@@ -359,10 +372,83 @@ def _locked_detail(frame, hit):
     return ((r > 148) & (r - g > 78) & (r - b > 75)).sum() >= 120
 
 
-def _level_point(level):
+def _weekly_balance(task, frame):
+    """重案回顾详情页的精力读数：比普通详情页更靠右（x ≈ 1626-1750）。"""
+    return _energy(_read(task, frame, (1620, 34, 1760, 83)))
+
+
+def _weekly_attempts(task, frame):
+    """读取「本周可收取奖励次数：n/3」的剩余次数 n，读不到返回 None。"""
+    text = "".join(word.text for word in _read(task, frame, (10, 92, 300, 145)))
+    match = _WEEKLY_ATTEMPTS.search(text)
+    if not match or match[2] != "3":
+        return None
+    number = int(match[1])
+    return number if 0 <= number <= 3 else None
+
+
+def _weekly_tab(task, frame):
+    """重案回顾页签（左侧 OCR 中心约 350,775）；文字或位置不符返回 None。"""
+    for word in _read(task, frame, (285, 735, 470, 812)):
+        if word.text != _WEEKLY_CATEGORY:
+            continue
+        if (abs(word.x * 1920 - _WEEKLY_TAB_POINT[0]) <= 30
+                and abs(word.y * 1080 - _WEEKLY_TAB_POINT[1]) <= 30):
+            return _WEEKLY_TAB_POINT
+    return None
+
+
+def _weekly_list_target(frame, task, hit, target):
+    """重案回顾的碎片页：未选中页签时返回跳转点，选中时返回目标卡片的前往按钮。"""
+    if (target not in _WEEKLY_DUNGEONS or frame is None
+            or frame.shape[:2] != (1080, 1920)):
+        return None
+    if (not hit("training_heading", 560, 182, 784, 290, _HEADING_SCORE)
+            or hit("training_notice", 878, 360, 1046, 476)):
+        return None
+    active = hit("training_catalog_active", 244, 280, 303, 830, .82)
+    tab = _weekly_tab(task, frame)
+    if not active or tab is None:
+        return None
+    if abs(tab[1] - active[1] - 10) > 9:
+        return "prep", tab
+    titles = [word for word in _read(task, frame, (500, 290, 1100, 360))
+              if word.text in _WEEKLY_DUNGEONS]
+    links = [word for word in _read(task, frame, (560, 800, 1080, 880))
+             if word.text == "前往"]
+    if len(titles) != 2 or sum(word.text == target for word in titles) != 1 or len(links) != 2:
+        return None
+    title = next(word for word in titles if word.text == target)
+    matches = [word for word in links
+               if abs(word.x - title.x) * 1920 <= 90 and 790 <= word.y * 1080 <= 880]
+    if len(matches) != 1:
+        return None
+    link = matches[0]
+    return "list", (round(link.x * 1920), round(link.y * 1080))
+
+
+def _weekly_party(task, frame):
+    """搭档编队页（重案回顾入场后）：左上标题「搭档」+ 右下「开始战斗」。"""
+    if not any(word.text == "搭档" for word in _read(task, frame, (70, 30, 210, 100))):
+        return None
+    for word in _read(task, frame, (1600, 950, 1820, 1030)):
+        if "开" in word.text and "战" in word.text:
+            return round(word.x * 1920), round(word.y * 1080)
+    return None
+
+
+def _weekly_confirm(task, frame):
+    """重案回顾结算页的「确认」按钮（无再来一次按钮）。"""
+    for word in _read(task, frame, (880, 940, 1050, 1040)):
+        if word.text == "确认":
+            return round(word.x * 1920), round(word.y * 1080)
+    return None
+
+
+def _level_point(level, offset=0):
     if type(level) is not int or not 1 <= level <= 6:
         raise ValueError("历练难度必须为一阶至六阶")
-    return 210, 145 + 81 * (level - 1)
+    return 210, 145 + 81 * (level - 1) + offset
 
 
 def _read_level_row(frame, hit, y):
@@ -416,12 +502,12 @@ def _read_level_row(frame, hit, y):
     return "unlocked"
 
 
-def _read_levels(frame, hit):
+def _read_levels(frame, hit, *, offset=0):
     if frame is None or len(frame.shape) != 3 or frame.shape[:2] != (1080, 1920) or frame.shape[2] < 3:
         return None
     selected, first_locked = None, 7
     for level in range(1, 7):
-        state = _read_level_row(frame, hit, _level_point(level)[1])
+        state = _read_level_row(frame, hit, _level_point(level, offset)[1])
         if state is None:
             return None
         if state in ("selected", "selected_locked"):
@@ -438,7 +524,8 @@ def _read_levels(frame, hit):
 
 
 def _difficulty(frame, task, hit, target, enter):
-    levels = _read_levels(frame, hit)
+    weekly = _category(target) == _WEEKLY_CATEGORY
+    levels = _read_levels(frame, hit, offset=_WEEKLY_LEVEL_OFFSET if weekly else 0)
     if not levels:
         return Scene()
     selected, highest = levels
@@ -455,10 +542,18 @@ def _difficulty(frame, task, hit, target, enter):
     expected = target + "·" + "一二三四五六"[selected - 1] + "阶"
     if text((1432, 88, 1720, 157)) != expected:
         return Scene()
-    energy = _balance(task, frame, 1623)
+    attempts = None
+    if weekly:
+        energy = _weekly_balance(task, frame)
+        attempts = _weekly_attempts(task, frame)
+        if energy is None or attempts is None:
+            return Scene()
+    else:
+        energy = _balance(task, frame, 1623)
     if selected != highest:
-        return Scene("difficulty", _level_point(highest), energy, highest)
-    return Scene("enter", enter, energy, highest)
+        return Scene("difficulty", _level_point(highest, _WEEKLY_LEVEL_OFFSET if weekly else 0),
+                     energy, highest, attempts=attempts)
+    return Scene("enter", enter, energy, highest, attempts=attempts)
 
 
 def _world_hud(hit):
@@ -558,7 +653,7 @@ def _same_view(before, after):
     if before == after:
         return True
     return bool(
-        before.page in ("prep", "list", "travel") and before.point and after.point
+        before.page in ("prep", "list", "travel", "party") and before.point and after.point
         and replace(before, point=after.point) == after
         and max(abs(a - b) for a, b in zip(before.point, after.point)) <= 4)
 
@@ -776,7 +871,10 @@ def _recognize_target(frame, task, hit, target):
         return tuple(word.text.strip().replace(" ", "") for word in _read(task, frame, box))
 
     if hit("training_heading", 560, 182, 784, 290, _HEADING_SCORE):
-        step = _list_target(frame, hit, target)
+        if _category(target) == _WEEKLY_CATEGORY:
+            step = _weekly_list_target(frame, task, hit, target)
+        else:
+            step = _list_target(frame, hit, target)
         if step:
             return Scene(*step, _balance(task, frame, 1571))
         return Scene()
@@ -809,7 +907,14 @@ def recognize(frame, task, hit, in_run=False, target=EXERCISE):
     unknown = Scene()
     if target not in TRAINING_DUNGEON_OPTIONS:
         return unknown
+    weekly = _category(target) == _WEEKLY_CATEGORY
     if mark("done", 838, 185, 1090, 296, .84):
+        if weekly:
+            # 重案回顾结算页只有「确认」，没有普通副本的「退出」/「再来一次」。
+            confirm = _weekly_confirm(task, frame)
+            if confirm and mark("got", 895, 253, 1033, 333):
+                return Scene("result", confirm)
+            return unknown
         leave = mark("exit", 601, 936, 809, 1037, .83)
         if leave and mark("got", 895, 253, 1033, 333):
             return Scene(
@@ -820,6 +925,22 @@ def recognize(frame, task, hit, in_run=False, target=EXERCISE):
         return unknown
     if mark("payout", 438, 246, 701, 351):
         confirm = mark("confirm", 1040, 711, 1223, 813, .83)
+        if weekly:
+            # 重案回顾领奖弹窗只有 x1 的单倍选项「消耗x60获取奖励」，没有 x2；
+            # 出现双倍选项或文字不符时必须当作未知页面，绝不照着普通页点击。
+            if not (confirm and mark("confirm_text", 513, 337, 1039, 415)
+                    and mark("x1", 673, 439, 963, 521, .85)
+                    and not mark("x2", 669, 567, 1004, 669, .85)):
+                return unknown
+            texts = tuple(word.text.lower() for word in _read(task, frame, (761, 451, 941, 508)))
+            if texts != ("x60获取奖励",):
+                return unknown
+            energy = _balance(task, frame, 1742)
+            if (energy is None or frame[746:780, 1028:1070, :3].mean() < 165
+                    or not mark("selected", 1284, 451, 1345, 503, .91)
+                    or (frame[472:483, 1309:1320, :3].min(axis=2) > 93).sum() < 45):
+                return unknown
+            return Scene("weekly_single", confirm, energy)
         if not (confirm and mark("confirm_text", 513, 337, 1039, 415)
                 and mark("x1", 673, 439, 963, 521, .85)
                 and mark("x2", 669, 567, 1004, 669, .85)):
@@ -861,6 +982,10 @@ def recognize(frame, task, hit, in_run=False, target=EXERCISE):
         return unknown if key else _reward_marker(frame, hit)
     if key and mark("start", 1021, 505, 1223, 630, .86):
         return Scene("open_prompt")
+    if weekly:
+        party = _weekly_party(task, frame)
+        if party and not key:
+            return Scene("party", party)
     if mark("fee", 1553, 877, 1808, 964):
         enter = mark("enter", 1525, 950, 1817, 1035, .83)
         return _difficulty(frame, task, hit, target, enter) if enter else unknown
@@ -930,6 +1055,10 @@ class TrainingFlow:
         self.observed_pages = []
         self.last_sample_reward = False
         self.last_sample_in_run = False
+
+    @property
+    def weekly(self):
+        return _category(self.target) == _WEEKLY_CATEGORY
 
     # ---- session adapters ------------------------------------------------
     def _capture(self):
@@ -1146,6 +1275,13 @@ class TrainingFlow:
                 self._press(keybindings.key_for("back"))
                 view = self.wait({"world"}, 3,
                                  reason="关闭主菜单后未确认世界界面")
+            elif view.page in ("enter", "difficulty"):
+                # F2 可能停在上次退出的重案回顾详情页：返回上一级历练列表。
+                self._press(keybindings.key_for("back"))
+                view = self.wait(
+                    {"world", "menu", "roam", "travel", "gate_walk", "open_prompt",
+                     "difficulty", "enter", "battle", "pause", "instance"} | panel_pages, 6,
+                    reason="从历练详情返回后未确认历练入口")
             elif view.page == "roam":
                 if not view.point:
                     raise RuntimeError("未确认漫游页中的历练页签")
@@ -1496,7 +1632,7 @@ class TrainingFlow:
                     if view.page in ("reward_walk", "reward_prompt", "reward_scan", *_TURNS):
                         hold.release()
                         return view
-                    if view.page in ("result", "single", "double"):
+                    if view.page in ("result", "single", "double", "weekly_single"):
                         hold.release()
                         return view
                     action = self._combat_action(
@@ -1607,7 +1743,17 @@ class TrainingFlow:
         if view.page == "enter":
             if view.energy is None or view.energy < limit or not _energy_not_lower(stamina, view.energy):
                 raise TrainingSkip("入场前未确认精力与授权，未进入")
+            if self.weekly:
+                if view.attempts is None:
+                    raise TrainingSkip("未确认重案回顾本周剩余奖励次数，未进入")
+                if view.attempts <= 0:
+                    raise TrainingExhausted("重案回顾本周可收取奖励次数已用尽，未进入")
             self.send(view)
+            if self.weekly:
+                # 周本入场后先到搭档编队页，再点「开始战斗」进入战斗。
+                view = self.wait({"party"}, 20,
+                                 reason="进入重案回顾后未确认搭档编队页面")
+                self.send(view)
             view = self.wait({"battle"}, 32, reason="入场后未确认限时战斗")
         if view.page != "battle":
             raise RuntimeError("未确认限时战斗")
@@ -1616,13 +1762,14 @@ class TrainingFlow:
     def _reach_claim_after_battle(self, baseline):
         """Finish this fight and return the verified reward page or result."""
         view = self._fight()
-        if view.page in ("result", "single", "double"):
+        if view.page in ("result", "single", "double", "weekly_single"):
             return view, baseline
         view = self.wait({"reward_walk", "reward_prompt", "reward_scan", *_TURNS}, 14,
                          reason="未确认战后奖励指引，未移动或领奖", reward=True)
         view = self._approach(view, "reward_walk", "reward_prompt", reward=True)
         self.send(view, reward=True)
-        view = self.wait({"single", "double"}, 10, reason="未确认历练奖励倍率页面", reward=True)
+        view = self.wait({"single", "double", "weekly_single"}, 10,
+                         reason="未确认历练奖励倍率页面", reward=True)
         return view, baseline
 
     def retry_and_reach_claim(self, result, *, limit, baseline, combat_timeout=270.0):
@@ -1654,6 +1801,8 @@ class TrainingFlow:
             raise TrainingSkip("战后精力已变化，不确认领取")
         stamina = claim_view.energy
         if claim_view.page != desired:
+            if desired == "weekly_single":
+                raise RuntimeError("未确认重案回顾领奖页面，未发送领取点击")
             self.send(claim_view, reward=True)
             claim_view = self.wait({desired}, 10, reason="未确认目标领取倍率", reward=True)
         if (not _energy_not_lower(stamina, claim_view.energy) or not claim_view.point
@@ -1672,8 +1821,9 @@ class TrainingFlow:
         fresh = self.sample(reward=False)
         if not _same_view(claim_view, fresh):
             raise RuntimeError("确认领奖前页面、倍率或精力已变化，未发送领取点击")
-        if (fresh.page not in ("single", "double") or fresh.energy is None
-                or not fresh.alternate or not fresh.point
+        weekly = fresh.page == "weekly_single"
+        if (fresh.page not in ("single", "double", "weekly_single") or fresh.energy is None
+                or (not weekly and not fresh.alternate) or not fresh.point
                 or not (1040 <= fresh.point[0] < 1223 and 711 <= fresh.point[1] < 813)):
             raise RuntimeError("确认领奖前未复核到目标倍率、精力与领取按钮")
         return fresh
@@ -1695,6 +1845,8 @@ class TrainingFlow:
         # navigation.  Using it here made every successful exit end in the
         # fallback ``Scene()`` and prevented a second run.
         self.send(result, reward=False)
+        if self.weekly:
+            return self._exit_weekly_result()
         reason = "退出结算后未确认历练入口或世界主界面"
         try:
             end = self.wait({"world", "open_prompt", "gate_walk"}, 20,
@@ -1720,6 +1872,33 @@ class TrainingFlow:
                 raise
             return end
 
+    def _exit_weekly_result(self):
+        """周本结算的「确认」回到重案回顾详情页，再按返回键回到世界。"""
+        reason = "重案回顾结算确认后未回到详情页或世界主界面"
+        accepted = {"world", "enter", "difficulty", "list"}
+        try:
+            view = self.wait(accepted, 45, reason=reason, reward=False)
+        except RuntimeError as exc:
+            if str(exc) != reason:
+                raise
+            return Scene()
+        closable = ("enter", "difficulty", "list", "prep", "scroll", "menu", "roam")
+        for _ in range(4):
+            if view.page == "world":
+                return view
+            if view.page not in closable:
+                raise TrainingSkip(
+                    f"重案回顾结算后页面不可安全关闭（{view.page}），未发送返回按键")
+            self._press(keybindings.key_for("back"))
+            try:
+                view = self.wait({"world", *closable}, 6,
+                                 reason="关闭重案回顾面板后未确认世界主界面")
+            except RuntimeError as exc:
+                if str(exc) != "关闭重案回顾面板后未确认世界主界面":
+                    raise
+                return view
+        raise RuntimeError("关闭重案回顾面板后未确认世界主界面")
+
     def leave_panel_to_world(self):
         """Close the F2 training panel and confirm the world HUD.
 
@@ -1729,14 +1908,17 @@ class TrainingFlow:
         is clicked.
         """
         view = self.sample()
+        closable = ["menu", "roam", "prep", "scroll", "list"]
+        if self.weekly:
+            closable += ["enter", "difficulty"]
         for _ in range(4):
             if view.page == "world":
                 return view
-            if view.page not in ("menu", "roam", "prep", "scroll", "list"):
+            if view.page not in closable:
                 raise TrainingSkip(f"当前页面不是可关闭的历练面板（{view.page}），未发送返回按键")
             self._press(keybindings.key_for("back"))
             view = self.wait(
-                {"world", "menu", "roam", "prep", "scroll", "list"}, 6,
+                {"world", *closable}, 6,
                 reason="关闭历练面板后未确认世界主界面")
         raise RuntimeError("关闭历练面板后未确认世界主界面")
 

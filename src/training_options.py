@@ -17,8 +17,9 @@ an explicit choice.
 The child config keys are the Simplified Chinese category names because they
 are also the labels shown above each dungeon drop-down.  Dungeon values stay
 Chinese for the same reason: they are OCR targets on the Simplified Chinese
-game UI.  Weekly ``重案回顾`` dungeons use a separate party flow and are not
-offered.
+game UI.  Weekly ``重案回顾`` dungeons use a separate party flow: they always
+claim the single 60-stamina reward with the current team and stop when this
+week's reward count is used up.
 """
 from src.training_reader import TRAINING_DUNGEON_OPTIONS, TRAINING_GROUPS
 
@@ -53,8 +54,8 @@ TRAINING_DEFAULTS = {
     "Training Combat Timeout (s)": TRAINING_COMBAT_TIMEOUT_DEFAULT,
 }
 
-# Only categories whose dungeons can reuse the ordinary detail -> combat ->
-# receipt flow are selectable.  ``重案回顾`` is excluded as a whole.
+# Every category is selectable; ``重案回顾`` goes through its own party page and
+# single-option claim dialog inside the same runner.
 SUPPORTED_CATEGORIES = tuple(
     group for group, names in TRAINING_GROUPS.items()
     if names and all(name in TRAINING_DUNGEON_OPTIONS for name in names)
@@ -66,15 +67,18 @@ SELECTION_KEYS = (TRAINING_DUNGEON_CATEGORY, FOLLOW_GOAL) + SUPPORTED_CATEGORIES
 CATEGORY_HELP = (
     "暂未选择 does not run. Pick a category to show that category's dungeon list below, "
     "then pick the dungeon to clear automatically. The task opens the training list from "
-    "the main menu and selects the matching category tab and dungeon card itself; it "
-    "never chooses a weekly boss or buys stamina."
+    "the main menu and selects the matching category tab and dungeon card itself. Weekly "
+    "重案回顾 dungeons are entered through the party page with the current setup and always "
+    "claim the single 60-stamina reward; it never buys stamina or changes your team."
 )
 DUNGEON_HELP = (
     "Choose the dungeon to clear automatically in this category. The task selects this "
     "card in the game's training list and takes the highest unlocked difficulty. Use "
     "Training Mode below to run until stamina is insufficient or for a fixed number of "
     "completed runs, and Training Claim Multiplier to choose single or doubled rewards. "
-    "It never buys stamina or changes your team."
+    "Weekly 重案回顾 dungeons always claim the single 60-stamina reward, ignore the "
+    "multiplier setting, fight with the current team, and stop when this week's reward "
+    "count is used up. It never buys stamina or changes your team."
 )
 GOAL_HELP = (
     "跟随培养目标刷取 reads the training-goal overview page from the top and runs "

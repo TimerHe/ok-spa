@@ -35,14 +35,17 @@ from src.training_options import (CHOOSE, FOLLOW_GOAL, GOAL_CHOOSE, GOAL_MATERIA
                                   NOT_SELECTED, SUPPORTED_CATEGORIES,
                                   TRAINING_DUNGEON_CATEGORY, dungeons_in)
 from src.training_budget import TrainingBudget, TrainingBudgetError, TrainingCharge
-from src.training_flow import (Scene, TrainingSkip, TrainingTargetUnavailable, _GoalWord,
+from src.training_flow import (Scene, TrainingExhausted, TrainingSkip,
+                               TrainingTargetUnavailable, _GoalWord,
                                _REWARD_ALIGN_PX,
                                _REWARD_PROMPT_WAIT, _REWARD_SEARCH_TURNS,
                                _REWARD_TURN_LIMIT, _TURN_STEPS, _Word,
                                _difficulty, _energy, _goal_choice, _goal_layout,
                                _goal_shift, _goal_scroll_step, _goal_words,
                                _reward_marker,
-                               _same_view, _stamina_cost, _turn_anchor_x, goal_scene,
+                               _same_view, _stamina_cost, _turn_anchor_x,
+                               _weekly_attempts, _weekly_list_target, _weekly_party,
+                               goal_scene,
                                navigation_scene, normalize_frame, recognize,
                                TrainingFlow)
 from src.training_reader import (TRAINING_DUNGEON_OPTIONS, TRAINING_GROUPS,
@@ -2622,7 +2625,9 @@ class TestAutoTrainingIntegration(unittest.TestCase):
         self.assertEqual(task.default_config[FOLLOW_GOAL], GOAL_CHOOSE)
         self.assertIsNone(task.validate_config(FOLLOW_GOAL, GOAL_MATERIALS[0]))
         self.assertIsNotNone(task.validate_config(FOLLOW_GOAL, "不存在的材料"))
-        self.assertNotIn("重案回顾", task.config_type[TRAINING_DUNGEON_CATEGORY]["options"])
+        self.assertIn("重案回顾", task.config_type[TRAINING_DUNGEON_CATEGORY]["options"])
+        self.assertEqual(task.config_type["重案回顾"]["options"],
+                         [CHOOSE, "永恒与瞬息", "告别与焚毁"])
         self.assertNotIn("Training Dungeon", task.default_config)
         for group in SUPPORTED_CATEGORIES:
             self.assertEqual(task.config_type[group]["options"], [CHOOSE, *dungeons_in(group)])
@@ -2729,12 +2734,12 @@ class TestAutoTrainingTask(unittest.TestCase):
         every_option = [option
                         for info in task.config_type.values()
                         for option in info.get("options", ())]
-        self.assertNotIn("告别与焚毁", every_option)
-        self.assertNotIn("永恒与瞬息", every_option)
+        self.assertIn("告别与焚毁", every_option)
+        self.assertIn("永恒与瞬息", every_option)
         self.assertNotIn("Current Game Selection", every_option)
         self.assertIn(NOT_SELECTED, task.config_type[TRAINING_DUNGEON_CATEGORY]["options"])
         self.assertEqual(task.default_config[TRAINING_DUNGEON_CATEGORY], NOT_SELECTED)
-        self.assertNotIn("重案回顾", task.config_type[TRAINING_DUNGEON_CATEGORY]["options"])
+        self.assertIn("重案回顾", task.config_type[TRAINING_DUNGEON_CATEGORY]["options"])
         self.assertTrue(task._reports_dir().as_posix().endswith("reports/training"))
         self.assertNotIn("Run Auto Training", task.default_config)
         daily = AutoDailyTask(Mock(), None)
@@ -3479,6 +3484,309 @@ class TestTrainingGoalFollow(unittest.TestCase):
         self.assertEqual(len(session.clicks), 1)
         self.assertAlmostEqual(session.clicks[0][0], 349 * 1280 / 1920)
         self.assertAlmostEqual(session.clicks[0][1], 326 * 720 / 1080)
+
+
+class _FakeWeeklyFlow:
+    """Weekly boss flow surface: no retry button, one x1 claim at 60 stamina."""
+
+    weekly = True
+
+    def __init__(self, energy=240, *, exhausted=False):
+        self.energy = energy
+        self.exhausted = exhausted
+        self.calls = []
+        self.last_frame = None
+        self.last_view = None
+        self.observed_pages = []
+        self.released = False
+
+    def diagnostic_context(self):
+        return {"last_page": "", "last_energy": self.energy,
+                "last_double_badge": False, "observed_pages": []}
+
+    def goto_list(self):
+        self.calls.append(("goto_list", self.energy))
+        return Scene("list", (671, 838), energy=self.energy)
+
+    def enter_and_reach_claim(self, list_view, *, limit, baseline, combat_timeout):
+        self.calls.append(("enter", limit, baseline, combat_timeout))
+        if self.exhausted:
+            raise TrainingExhausted("重案回顾本周可收取奖励次数已用尽，未进入")
+        return Scene("weekly_single", (1131, 762), energy=self.energy), baseline
+
+    def choose_rate(self, claim_view, desired, *, baseline):
+        self.calls.append(("choose_rate", claim_view.page, desired, baseline))
+        if claim_view.page != desired:
+            raise AssertionError("weekly fake only returns the already-selected x60 rate")
+        return claim_view
+
+    def confirm_claim(self, claim_view, *, on_verified=None):
+        self.calls.append(("confirm", claim_view.page))
+        if on_verified is not None:
+            on_verified(claim_view)
+        self.energy -= 60
+
+    def wait(self, accepted, timeout=10, *, reason="", reward=False, expected=None):
+        self.calls.append(("wait", tuple(sorted(accepted)), reward, expected))
+        return Scene("result", (959, 989))
+
+    def exit_result(self, result):
+        self.calls.append(("exit_result", result.page))
+        return Scene("world")
+
+    def leave_panel_to_world(self):
+        self.calls.append(("leave_panel_to_world",))
+        return Scene("world")
+
+    def dismiss_indirect_to_world(self):
+        self.calls.append(("dismiss_indirect",))
+        return Scene("world")
+
+    def _mouse_up(self):
+        self.released = True
+
+
+class TestWeeklyTraining(unittest.TestCase):
+    def make_runner(self, flow, *, mode="until_empty", limit_runs=3, multiplier="auto"):
+        session = FakeSession(world(), task=FakeOcrTask([]))
+        runner = TrainingRunner(
+            session, dungeon="永恒与瞬息", mode=mode, limit_runs=limit_runs,
+            multiplier=multiplier, stability_timeout=.03, poll=.001,
+            combat_timeout=12, journal=PendingChargeLedger())
+        runner.flow = flow
+        return runner
+
+    def test_weekly_runner_uses_single_60_stamina_battles_and_reopens_the_list(self):
+        flow = _FakeWeeklyFlow(240)
+        runner = self.make_runner(flow, multiplier="auto")
+        report = runner.run()
+        self.assertEqual(report.outcome, "completed")
+        self.assertTrue(report.returned_home)
+        self.assertEqual((report.confirmed_runs, report.confirmed_points), (4, 240))
+        self.assertEqual(report.started_battles, 4)
+        self.assertEqual([call for call in flow.calls if call[0] == "enter"],
+                         [("enter", 60, 240, 12), ("enter", 60, 180, 12),
+                          ("enter", 60, 120, 12), ("enter", 60, 60, 12)])
+        rates = [call for call in flow.calls if call[0] == "choose_rate"]
+        self.assertEqual([call[2] for call in rates], ["weekly_single"] * 4)
+        self.assertEqual([call[1] for call in rates], ["weekly_single"] * 4)
+        self.assertNotIn("retry", [call[0] for call in flow.calls])
+        self.assertEqual(sum(call[0] == "goto_list" for call in flow.calls), 4)
+        self.assertEqual(sum(call[0] == "exit_result" for call in flow.calls), 4)
+        waits = [call for call in flow.calls if call[0] == "wait"]
+        self.assertTrue(all(call[3] is None for call in waits))
+
+    def test_weekly_exhausted_attempts_stop_cleanly_without_claiming(self):
+        flow = _FakeWeeklyFlow(240, exhausted=True)
+        runner = self.make_runner(flow)
+        report = runner.run()
+        self.assertEqual(report.outcome, "skipped")
+        self.assertTrue(report.returned_home)
+        self.assertEqual(report.confirmed_runs, 0)
+        self.assertEqual(report.started_battles, 0)
+        self.assertEqual(flow.calls, [("goto_list", 240), ("enter", 60, 240, 12),
+                                      ("leave_panel_to_world",)])
+        self.assertIn("本周可收取奖励次数已用尽", report.reason)
+
+
+class TestWeeklyTrainingRecognition(unittest.TestCase):
+    @staticmethod
+    def _word(text, x, y):
+        return _Word(text, x / 1920, y / 1080)
+
+    @staticmethod
+    def _frame(fill=0):
+        return np.full((1080, 1920, 3), fill, np.uint8)
+
+    def test_weekly_attempts_reads_the_remaining_count_and_rejects_unknown_layouts(self):
+        for text, expected in (("本周可收取奖励次数:2/3", 2), ("本周可收取奖励次数:0/3", 0),
+                               ("本周可收取奖励次数3/3", 3)):
+            with self.subTest(text=text), patch("src.training_flow._read",
+                                                return_value=[self._word(text, 149, 119)]):
+                self.assertEqual(_weekly_attempts(object(), self._frame()), expected)
+        for text in ("本周可收取奖励次数:2/2", "本周可收取奖励次数:4/3", "剩余两次"):
+            with self.subTest(text=text), patch("src.training_flow._read",
+                                                return_value=[self._word(text, 149, 119)]):
+                self.assertIsNone(_weekly_attempts(object(), self._frame()))
+
+    def test_weekly_tab_selects_the_weekly_category_and_returns_the_matching_visit_button(self):
+        frame = self._frame()
+        active = {"y": 762}
+
+        def hit(name, *args, **kwargs):
+            if name == "training_heading":
+                return (664, 239)
+            if name == "training_catalog_active":
+                return (270, active["y"])
+            return None
+
+        def fake_read(task, frame, region):
+            if region == (285, 735, 470, 812):
+                return [self._word("重案回顾", 350, 775)]
+            if region == (500, 290, 1100, 360):
+                return [self._word("永恒与瞬息", 613, 322), self._word("告别与焚毁", 898, 322)]
+            if region == (560, 800, 1080, 880):
+                return [self._word("前往", 671, 837), self._word("前往", 953, 837)]
+            return []
+
+        with patch("src.training_flow._read", side_effect=fake_read):
+            self.assertEqual(_weekly_list_target(frame, object(), hit, "永恒与瞬息"),
+                             ("list", (671, 837)))
+            self.assertEqual(_weekly_list_target(frame, object(), hit, "告别与焚毁"),
+                             ("list", (953, 837)))
+        active["y"] = 314
+        with patch("src.training_flow._read", side_effect=fake_read):
+            self.assertEqual(_weekly_list_target(frame, object(), hit, "永恒与瞬息"),
+                             ("prep", (350, 775)))
+        self.assertIsNone(_weekly_list_target(
+            frame, object(), lambda *args, **kwargs: None, "永恒与瞬息"))
+
+    def test_weekly_party_page_needs_both_the_partner_header_and_start_battle(self):
+        def fake_read(task, frame, region):
+            if region == (70, 30, 210, 100):
+                return [self._word("搭档", 130, 65)]
+            if region == (1600, 950, 1820, 1030):
+                return [self._word("开始战斗", 1715, 988)]
+            return []
+
+        with patch("src.training_flow._read", side_effect=fake_read):
+            self.assertEqual(_weekly_party(object(), self._frame()), (1715, 988))
+
+        def short_read(task, frame, region):
+            if region == (70, 30, 210, 100):
+                return [self._word("搭档", 130, 65)]
+            if region == (1600, 950, 1820, 1030):
+                return [self._word("开战斗", 1714, 989)]
+            return []
+
+        with patch("src.training_flow._read", side_effect=short_read):
+            self.assertEqual(_weekly_party(object(), self._frame()), (1714, 989))
+
+        with patch("src.training_flow._read", return_value=[]):
+            self.assertIsNone(_weekly_party(object(), self._frame()))
+
+    def test_weekly_result_uses_the_confirm_button_and_never_exposes_a_retry_button(self):
+        frame = self._frame()
+        seen = []
+
+        def hit(name, *args, **kwargs):
+            seen.append(name)
+            return (960, 240) if name in ("training_done", "training_got") else None
+
+        with patch("src.training_flow._weekly_confirm", return_value=(959, 989)) as confirm, \
+                patch("src.training_flow._read", return_value=[]):
+            view = recognize(frame, object(), hit, target="永恒与瞬息")
+        self.assertEqual(view, Scene("result", (959, 989)))
+        self.assertIsNone(view.retry)
+        self.assertNotIn("training_exit", seen)
+        confirm.assert_called_once()
+
+    def test_weekly_payout_recognizes_only_the_x60_dialog_with_the_selected_radio(self):
+        frame = self._frame(fill=220)
+        hits = {"training_payout": (544, 291), "training_confirm": (1132, 762),
+                "training_confirm_text": (770, 373), "training_x1": (805, 478),
+                "training_selected": (1314, 476)}
+
+        def hit(name, *args, **kwargs):
+            return hits.get(name)
+
+        def fake_read(task, frame, region):
+            if region == (761, 451, 941, 508):
+                return [self._word("x60获取奖励", 851, 479)]
+            return []
+
+        with patch("src.training_flow._read", side_effect=fake_read), \
+                patch("src.training_flow._balance", return_value=240):
+            view = recognize(frame, object(), hit, target="永恒与瞬息")
+        self.assertEqual(view, Scene("weekly_single", (1132, 762), 240))
+
+        # A stray x2 template or a second reward line must never be clicked as x60.
+        with patch("src.training_flow._read", side_effect=fake_read), \
+                patch("src.training_flow._balance", return_value=240):
+            doubled = recognize(frame, object(),
+                                lambda name, *args, **kwargs: hits.get(name) or
+                                ((670, 600) if name == "training_x2" else None),
+                                target="永恒与瞬息")
+        self.assertEqual(doubled.page, "unknown")
+
+    def test_weekly_party_page_is_recognized_only_outside_a_prompt(self):
+        frame = self._frame()
+        with patch("src.training_flow._weekly_party", return_value=(1715, 988)), \
+                patch("src.training_flow._read", return_value=[]):
+            view = recognize(frame, object(), lambda *args, **kwargs: None,
+                             target="永恒与瞬息")
+        self.assertEqual(view, Scene("party", (1715, 988)))
+        with patch("src.training_flow._weekly_party", return_value=(1715, 988)):
+            plain = recognize(frame, object(), lambda *args, **kwargs: None,
+                              target="实战锻炼")
+        self.assertNotEqual(plain.page, "party")
+
+    def test_weekly_difficulty_uses_the_31px_offset_and_the_weekly_attempt_counter(self):
+        frame = self._frame()
+
+        def fake_read(task, frame, region):
+            if region == (97, 37, 292, 98):
+                return [self._word("永恒与瞬息", 170, 66)]
+            if region == (1432, 88, 1720, 157):
+                return [self._word("永恒与瞬息·二阶", 1552, 122)]
+            return []
+
+        hit = lambda *args, **kwargs: None
+        with patch("src.training_flow._read_levels", return_value=(2, 2)) as levels, \
+                patch("src.training_flow._read", side_effect=fake_read), \
+                patch("src.training_flow._weekly_balance", return_value=240), \
+                patch("src.training_flow._weekly_attempts", return_value=2):
+            view = _difficulty(frame, object(), hit, "永恒与瞬息", (1675, 987))
+        self.assertEqual(view, Scene("enter", (1675, 987), 240, 2, attempts=2))
+        levels.assert_called_once_with(frame, hit, offset=31)
+
+        def selected_first(task, frame, region):
+            if region == (1432, 88, 1720, 157):
+                return [self._word("永恒与瞬息·一阶", 1552, 122)]
+            return fake_read(task, frame, region)
+
+        with patch("src.training_flow._read_levels", return_value=(1, 2)), \
+                patch("src.training_flow._read", side_effect=selected_first), \
+                patch("src.training_flow._weekly_balance", return_value=240), \
+                patch("src.training_flow._weekly_attempts", return_value=2):
+            upgrade = _difficulty(frame, object(), hit, "永恒与瞬息", (1675, 987))
+        self.assertEqual(upgrade, Scene("difficulty", (210, 257), 240, 2, attempts=2))
+
+        with patch("src.training_flow._read_levels", return_value=(2, 2)), \
+                patch("src.training_flow._read", side_effect=fake_read), \
+                patch("src.training_flow._weekly_balance", return_value=240), \
+                patch("src.training_flow._weekly_attempts", return_value=None):
+            missing = _difficulty(frame, object(), hit, "永恒与瞬息", (1675, 987))
+        self.assertEqual(missing.page, "unknown")
+
+    def test_weekly_enter_stops_before_clicking_when_attempts_are_missing_or_exhausted(self):
+        flow = TrainingFlow(object(), FakeSession(world()), "永恒与瞬息", lambda: None)
+        list_view = Scene("list", (671, 838), energy=240)
+        for attempts, expected in ((0, TrainingExhausted), (None, TrainingSkip)):
+            enter = Scene("enter", (1675, 987), energy=240, level=2, attempts=attempts)
+            with self.subTest(attempts=attempts), patch.object(flow, "send") as send, \
+                    patch.object(flow, "wait", return_value=enter):
+                with self.assertRaises(expected) as caught:
+                    flow.enter_and_reach_claim(list_view, limit=60, baseline=240)
+                self.assertIs(type(caught.exception), expected)
+                send.assert_called_once_with(list_view)
+
+    def test_weekly_enter_clicks_the_party_start_button_before_waiting_for_battle(self):
+        flow = TrainingFlow(object(), FakeSession(world()), "永恒与瞬息", lambda: None)
+        list_view = Scene("list", (671, 838), energy=240)
+        enter = Scene("enter", (1675, 987), energy=240, level=2, attempts=2)
+        party = Scene("party", (1715, 988))
+        flow._fight = Mock(return_value=Scene("weekly_single", (1131, 762), energy=240))
+        with patch.object(flow, "send") as send, \
+                patch.object(flow, "wait", side_effect=[enter, party, Scene("battle")]) as wait:
+            claim, baseline = flow.enter_and_reach_claim(list_view, limit=60, baseline=240)
+        self.assertEqual(claim.page, "weekly_single")
+        self.assertEqual(baseline, 240)
+        self.assertEqual([call.args[0] for call in send.call_args_list],
+                         [list_view, enter, party])
+        self.assertEqual([call.args[0] for call in wait.call_args_list],
+                         [{"travel", "open_prompt", "difficulty", "enter"},
+                          {"party"}, {"battle"}])
 
 
 if __name__ == "__main__":

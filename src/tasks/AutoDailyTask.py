@@ -61,7 +61,9 @@ class AutoDailyTask(AutoEstateTask):
             "the run: later steps still run, and the final message lists which steps "
             "succeeded and which failed. Every claim is checked against its receipt and "
             "never buys levels, passes or bundles. The optional Run Auto Training module "
-            "runs a chosen training dungeon before the daily steps. Foreground, Simplified "
+            "runs a chosen training dungeon before the daily steps. Weekly "
+            "重案回顾 dungeons are also supported: they enter through the party page with the "
+            "current team and always claim the single 60-stamina reward. Foreground, Simplified "
             "Chinese UI and 16:9 only."
         )
         self.default_config.update({
@@ -117,12 +119,15 @@ class AutoDailyTask(AutoEstateTask):
             "Run Auto Training": "Opt-in training module, executed before the daily plan. "
                                  "Choose a category under Training Dungeon Category and then "
                                  "a dungeon in the second-level list. 暂未选择 is the default "
-                                 "and refuses to run. Never buys stamina, changes the team, "
-                                 "or enters a weekly boss. The standalone Auto Training task "
-                                 "runs the same module without the daily routine.",
+                                 "and refuses to run. Never buys stamina or changes the team; "
+                                 "weekly 重案回顾 dungeons use the current team and always "
+                                 "claim the single 60-stamina reward. The standalone Auto "
+                                 "Training task runs the same module without the daily routine.",
             "Training Mode": "Until Stamina Runs Out spends down to the last affordable "
                              "battle. Fixed Number of Runs stops after the specified number "
-                             "of battles/claims. A doubled claim is still one run.",
+                             "of battles/claims. A doubled claim is still one run. Weekly "
+                             "重案回顾 dungeons always claim the single 60-stamina reward and "
+                             "stop when this week's reward count is used up.",
             "Training Runs": "Target number of completed battles/claims for Fixed Number of "
                              "Runs (1–99). One battle claimed with 2x counts as one run, so "
                              "any target is valid; each battle must still have enough stamina "

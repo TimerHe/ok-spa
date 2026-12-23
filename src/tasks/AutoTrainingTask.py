@@ -1,11 +1,13 @@
 """Standalone, opt-in Auto Training task.
 
-The two-level picker chooses a category and an ordinary dungeon.  The task
+The two-level picker chooses a category and a dungeon.  The task
 then opens the game's training list itself, selects that category tab and
 card, travels to the entrance, takes the highest unlocked difficulty, fights,
-and claims the planned single or doubled reward.  暂未选择 is the default and
-refuses to run.  It never buys stamina, changes the team or enters a weekly
-boss party flow.
+and claims the planned single or doubled reward.  Weekly 重案回顾 dungeons
+enter through the party page with the current team, always claim the single
+60-stamina reward and stop when this week's reward count is used up.
+暂未选择 is the default and refuses to run.  It never buys stamina or changes
+the team.
 """
 from datetime import datetime
 from pathlib import Path
@@ -41,9 +43,11 @@ class AutoTrainingTask(AutoDailyTask):
             "list; 暂未选择 is the default and does not run. The task opens 待办事项 → 漫游 → "
             "历练, selects the matching category tab and dungeon card, travels to the entrance, "
             "chooses the highest unlocked difficulty, fights and claims the planned reward. "
-            "Weekly bosses with a separate party flow are not supported. Choose a fixed number "
-            "of completed battles, or keep running while you have enough stamina for the next "
-            "battle; a doubled claim still counts as one run. Optionally enable Training Queue "
+            "Weekly 重案回顾 dungeons are supported as well: they enter through the party page "
+            "with the current team, always claim the single 60-stamina reward and stop when "
+            "this week's reward count is used up. Choose a fixed number of completed battles, "
+            "or keep running while you have enough stamina for the next battle; a doubled "
+            "claim still counts as one run. Optionally enable Training Queue "
             "to run up to eight category/dungeon/run-count entries in order under the same "
             "stamina budget and reserve. Each charge and receipt is "
             "verified before continuing. "
