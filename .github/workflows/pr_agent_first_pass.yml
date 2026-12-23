@@ -5,10 +5,12 @@ name: AI 初审 (PR-Agent)
 #   正式结论与合并判断由维护者（或定时深审任务）负责。
 # - 用 pull_request_target 才能在 fork PR 上读取仓库 Secrets；该事件运行的是 main 上的本工作流，
 #   PR-Agent 只通过 GitHub API 读取 diff，全程没有 actions/checkout。
-# - 需要仓库 Secret `DEEPSEEK_API_KEY`（Settings -> Secrets and variables -> Actions）；
-#   未配置时“检查模型密钥”步骤只给警告并跳过评审，不会让 PR 变红。
-# - 说明见 docs/development.md「PR 的 AI 初审」；改模型/提示词改下面的 CONFIG__MODEL、
-#   PR_REVIEWER__EXTRA_INSTRUCTIONS 等环境变量即可。
+# - 模型走蚂蚁数科 MaaS 的 OpenAI 兼容端点（https://maas-api.antdigital.com/v1），
+#   默认 deepseek-v4.1-flash-1214；需要仓库 Secret `ANT_MAAS_API_KEY`
+#   （Settings -> Secrets and variables -> Actions），未配置时“检查模型密钥”步骤只给
+#   警告并跳过评审，不会让 PR 变红。
+# - 说明见 docs/development.md「PR 的 AI 初审」；换模型/端点/提示词改下面的 CONFIG__MODEL、
+#   OPENAI__API_BASE、PR_REVIEWER__EXTRA_INSTRUCTIONS 等环境变量即可。
 on:
   pull_request_target:
     types: [opened, reopened, synchronize, ready_for_review]
@@ -31,12 +33,12 @@ jobs:
       - name: 检查模型密钥
         id: key
         env:
-          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          ANT_MAAS_API_KEY: ${{ secrets.ANT_MAAS_API_KEY }}
         run: |
-          if [ -n "$DEEPSEEK_API_KEY" ]; then
+          if [ -n "$ANT_MAAS_API_KEY" ]; then
             echo "available=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning title=AI 初审已跳过::未配置仓库 Secret DEEPSEEK_API_KEY，跳过 PR-Agent 初审。"
+            echo "::warning title=AI 初审已跳过::未配置仓库 Secret ANT_MAAS_API_KEY，跳过 PR-Agent 初审。"
             echo "available=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -45,10 +47,11 @@ jobs:
         uses: The-PR-Agent/pr-agent@e34269a5faca6de7c5ef29b0a8eee417ee3019d0 # v0.51.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DEEPSEEK__KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-          CONFIG__MODEL: deepseek/deepseek-v4-flash
+          OPENAI__KEY: ${{ secrets.ANT_MAAS_API_KEY }}
+          OPENAI__API_BASE: https://maas-api.antdigital.com/v1
+          CONFIG__MODEL: openai/deepseek-v4.1-flash-1214
           CONFIG__FALLBACK_MODELS: "[]"
+          CONFIG__CUSTOM_MODEL_MAX_TOKENS: "128000"
           CONFIG__ENABLE_AUTO_APPROVAL: "false"
           GITHUB_ACTION_CONFIG__AUTO_REVIEW: "true"
           GITHUB_ACTION_CONFIG__AUTO_DESCRIBE: "false"
