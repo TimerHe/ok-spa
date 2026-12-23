@@ -97,6 +97,29 @@ A report helps you see what happened, but it does not replace checking your in-g
 
 For your first runs, keep read-only mode on and compare the forecast and balance readings with the game screen. Before adding training to the routine, choose its dungeon and turn read-only off, then watch one full report covering training and the following steps before relying on it daily. The standalone entry has no read-only mode; verify its settings and stamina first.
 
+## Close the game after a run (optional, off by default) {#close-game}
+
+`Close Game After Daily Tasks` and `Force Close Game Process After Graceful Timeout` are both off by default. They are not part of the daily step order and are not reset with it. The shutdown is attempted only after the whole daily run is completed and the world HUD is confirmed again; failures, partial results and stops never trigger it. The close result never changes the daily status or success flag; it is only recorded in the report.
+
+- Only the **game process started by this ok-spa run** is eligible (the process lease the launcher records in memory). A game that was already running, was recovered without a lease, or was started by a child session is never touched; when ownership cannot be confirmed the step is skipped.
+- A single normal close request (`WM_CLOSE`) goes to the leased PID's main window. If that PID also shows a visible independent top-level window whose text mentions leaving/closing and not updating/logging in/rewards, with exactly one confirm button (not overlapping cancel/no/back words), it is confirmed through the validated foreground click helper. At most 2 clicks are sent, a refused click is retried every 0.5 s, and a dialog still present 2 s after the last click stops the attempt. A dialog drawn inside the game (not a separate top-level window) cannot be recognised; it is recorded as unconfirmed and never guessed at or clicked by OCR.
+- With the second switch on, only when the graceful wait (currently 20 s) has ended, the game is still running and no dialog is present does it call `terminate()` for that single leased PID. Nothing is force-closed while a dialog is present. Before terminating, the stop request, the lease and the process identity are checked again (a reused PID counts as exited). An unconfirmed dialog or an unknown process identity never escalates to force.
+- A stop request or a lease change during the wait aborts immediately and no further action is sent. Exit is recorded as verified only after two independent probes 0.5 s apart both report the process gone.
+
+The `close_game` report field (present only when the first switch is on and the run succeeded) contains `outcome`, `attempted`, `forced`, `pid`, `verified_exit`, `actions`, and `reason`. Main outcomes:
+
+| outcome | Meaning |
+| --- | --- |
+| `skipped_*` | Not attempted: run incomplete, stop requested, world HUD unconfirmed, no lease (not started by this app), already exited, identity unconfirmed, or no main window |
+| `closed_gracefully` | Two probes after the normal close request both confirmed the process gone |
+| `closed_by_force` | Two probes after force termination both confirmed the process gone |
+| `confirmation_unconfirmed` | An exit dialog appeared but was not recognised, the click was refused, or it was still there after clicking; no force was used and the process may still be running |
+| `graceful_unverified` | The graceful wait ended without confirmed exit (timeout or unknown identity); no force was used |
+| `force_unverified` / `force_failed` | Force was attempted but exit was not confirmed before the timeout, or the termination call failed |
+| `aborted_stop_requested` / `aborted_lease_changed` | The task was stopped or the lease changed during the attempt; action stopped, exit unconfirmed |
+
+This feature has offline tests only: the real shape of the exit dialog, the wait and retry constants, the effect of `WM_CLOSE` on the game and possible loss of unsaved data from force termination are **not verified on the live game**. Watch one run before relying on it, and make sure the game's save data is safe.
+
 ## Partner gifts (experimental)
 
 Upgrades append this disabled step without rearranging existing steps. Open **Configure partners and gifts**, search by partner or preferred gift, add recipients, reorder them with the arrows and choose daily totals of 1–3 (default 3). Save, enable the step and turn off Read Only. An empty list or Read Only skips this step.
