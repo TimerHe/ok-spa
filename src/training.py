@@ -223,31 +223,32 @@ class TrainingRunner(DailyRewardsRunner):
             f"total {self.budget.confirmed_runs} run(s)")
         return available_before_claim - charge.points
 
-    def _claim_once(self, list_view, charge, baseline, *, retry_from=None):
+    def _claim_once(self, list_view, charge, baseline, *, retry_from=None, claim=None):
         if self.weekly:
             desired = "weekly_single"
         else:
             desired = "double" if charge.doubled else "single"
-        if retry_from is None:
-            claim, base = self.flow.enter_and_reach_claim(
-                list_view, limit=charge.points, baseline=baseline,
-                combat_timeout=self.combat_timeout)
-        else:
-            # The previous receipt is already settled.  Continue through the
-            # game's own result-page button, not another list/fast-travel pass.
-            claim, base = self.flow.retry_and_reach_claim(
-                retry_from, limit=charge.points, baseline=baseline,
-                combat_timeout=self.combat_timeout)
-        self._started_input = True
-        self.report.started_battles += 1
-        if (claim.page in ("result", "single", "double", "weekly_single")
-                and claim.page != desired and base == baseline):
-            # Reaching a settlement page without observing the claim prompt is
-            # not a receipt for our planned charge.  Stop without recording a claim.
-            if claim.page == "result":
-                raise RewardsError(
-                    "历练在未确认领奖倍率页前直接出现结算页；未提交或记录领奖，请人工核对。",
-                    code="training_claim")
+        if claim is None:
+            if retry_from is None:
+                claim, base = self.flow.enter_and_reach_claim(
+                    list_view, limit=charge.points, baseline=baseline,
+                    combat_timeout=self.combat_timeout)
+            else:
+                # The previous receipt is already settled.  Continue through the
+                # game's own result-page button, not another list/fast-travel pass.
+                claim, base = self.flow.retry_and_reach_claim(
+                    retry_from, limit=charge.points, baseline=baseline,
+                    combat_timeout=self.combat_timeout)
+            self._started_input = True
+            self.report.started_battles += 1
+            if (claim.page in ("result", "single", "double", "weekly_single")
+                    and claim.page != desired and base == baseline):
+                # Reaching a settlement page without observing the claim prompt is
+                # not a receipt for our planned charge.  Stop without recording a claim.
+                if claim.page == "result":
+                    raise RewardsError(
+                        "历练在未确认领奖倍率页前直接出现结算页；未提交或记录领奖，请人工核对。",
+                        code="training_claim")
         claim = self.flow.choose_rate(claim, desired, baseline=baseline)
         verified_energy = None
         try:
@@ -365,6 +366,17 @@ class TrainingRunner(DailyRewardsRunner):
                 "已核对历练余额，但退出历练面板后未确认回到世界主界面；停止继续操作。",
                 code="training_exit")
 
+    def _resume_claim(self):
+        """从战后未领取的画面续接；返回领奖倍率页，不是续局画面返回 None。"""
+        resume = getattr(self.flow, "resume_claim", None)
+        if not callable(resume):
+            return None
+        claim = resume()
+        if claim is None:
+            return None
+        self._note("Training · 识别到战后未领取的奖励，续接领奖流程")
+        return claim
+
     def _diagnostic_details(self):
         details = {
             "mode": self.budget.mode,
@@ -400,7 +412,19 @@ class TrainingRunner(DailyRewardsRunner):
             if block_reason:
                 raise RewardsError(block_reason, code="pending_review")
             self._check()
-            list_view = self.flow.goto_list()
+            pending_claim = self._resume_claim()
+            list_view = None
+            baseline = None
+            if pending_claim is not None:
+                # 战斗已经结束，只差领奖：不要再从列表/副本入口出发。
+                # 预算仍按领奖页的精力读数规划，写前账本与确认点击照旧。
+                if pending_claim.energy is None:
+                    raise RewardsError(
+                        "从战后画面续接时未确认领奖页精力读数；未发送领取点击。",
+                        code="training_resume")
+                baseline = pending_claim.energy
+            else:
+                list_view = self.flow.goto_list()
             if self.follow_goal:
                 self.selected_dungeon = self.flow.target
                 self.goal_dungeons = list(
@@ -414,13 +438,18 @@ class TrainingRunner(DailyRewardsRunner):
                     self._note(
                         f"培养目标页未识别到「{self.goal_material}」分类，"
                         "已改用其他分类的消耗体力任务")
-            baseline = list_view.energy
+            if pending_claim is None:
+                baseline = list_view.energy
             retry_from = None
-            in_panel = True
+            in_panel = pending_claim is None
             for _ in range(99):
                 self._check()
                 charge = self.budget.next_charge(baseline)
                 if charge is None:
+                    if pending_claim is not None:
+                        raise RewardsError(
+                            "从战后画面续接时，训练预算或精力不足以领取本次奖励；"
+                            "未发送领取点击，请手动核对。", code="training_resume")
                     if retry_from is not None:
                         self._exit_result(retry_from)
                         retry_from = None
@@ -451,8 +480,13 @@ class TrainingRunner(DailyRewardsRunner):
                     f"Training · stamina {baseline}/240; planned {charge.runs} run(s), "
                     f"cost {charge.points}" + (" (2x)" if charge.doubled else ""))
                 try:
-                    available_after, result = self._claim_once(
-                        list_view, charge, baseline, retry_from=retry_from)
+                    if pending_claim is not None:
+                        claim, pending_claim = pending_claim, None
+                        available_after, result = self._claim_once(
+                            None, charge, baseline, claim=claim)
+                    else:
+                        available_after, result = self._claim_once(
+                            list_view, charge, baseline, retry_from=retry_from)
                 except TrainingTargetUnavailable as exc:
                     # No battle started and no claim click was sent.  Close the
                     # detail page after the main try so the queue can continue

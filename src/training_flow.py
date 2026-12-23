@@ -103,6 +103,12 @@ _REWARD_PROMPT_WAIT = .8
 # Only walk while the reward crest is tightly centred.  A wider tolerance
 # walked diagonally past the interaction point and never produced the F prompt.
 _REWARD_ALIGN_PX = 64
+# 战后「历练完成」画面到「F 领取奖励」提示：录屏标定约 8 秒，期间画面没有
+# 移动或转视角。先原地等待这个领奖点；超时后原地向右转动视角继续寻找，
+# 每转一次都留出提示绘制的时间，总次数有上限，绝不前进或点击。
+_FINISHED_PROMPT_WAIT = 12.0
+_FINISHED_TURN_WAIT = 2.5
+_FINISHED_SEARCH_TURNS = 11
 _LEVEL_TEMPLATES = (
     "training_level_selected",
     "training_level_row",
@@ -565,6 +571,14 @@ def _world_hud(hit):
     )
 
 
+def _battle_finished(task, frame):
+    """战后左上角的「历练完成」提示（领奖提示出现前的战后画面）。"""
+    if frame is None or frame.shape[:2] != (1080, 1920):
+        return False
+    return any(word.text == "历练完成"
+               for word in _read(task, frame, (30, 235, 300, 320)))
+
+
 def _reward_distance_visible(frame, centre_x, centre_y):
     """Require the distance readout that accompanies a reachable reward.
 
@@ -978,6 +992,8 @@ def recognize(frame, task, hit, in_run=False, target=EXERCISE):
     key = mark("interact", 896, 504, 986, 628, .81) or mark("reward_f", 896, 504, 986, 628, .85)
     if key and mark("take", 1021, 505, 1223, 630, .84):
         return Scene("reward_prompt")
+    if weekly and in_run and _battle_finished(task, frame):
+        return Scene("battle_done")
     if in_run:
         return unknown if key else _reward_marker(frame, hit)
     if key and mark("start", 1021, 505, 1223, 630, .86):
@@ -1243,6 +1259,66 @@ class TrainingFlow:
         else:
             raise RuntimeError("没有可执行的历练动作")
         self._sleep(.06)
+
+    # ---- resume an unfinished post-battle reward ------------------------
+    def resume_claim(self):
+        """从战后未领取的画面续接领奖，返回领奖倍率页；不是续局画面返回 None。
+
+        任务可能停在了「历练完成」画面（战斗已结束，但还没领奖）：
+        此时 ``goto_list`` 不认识该画面，直接重开会失败。这里原地寻找领奖点
+        （「F 领取奖励」提示），按下交互键并返回领奖倍率页，后续的预算、
+        写前账本和确认点击仍由运行器完成。不前进、不点击按钮、不消耗精力。
+        如果任务就停在提示或领奖页上，也接着走同一套领奖流程。
+        """
+        view = self.sample()
+        if view.page == "unknown":
+            # 普通识别（非 reward/in_run）不认识「历练完成」的战后画面，
+            # 这里用与战斗内相同的 OCR 证据补认一次。
+            if (_category(self.target) == _WEEKLY_CATEGORY
+                    and _battle_finished(self.task, self.last_frame)):
+                view = Scene("battle_done")
+                self.last_view = view
+        if view.page in ("single", "double", "weekly_single"):
+            return view
+        if view.page == "reward_prompt":
+            self._report_navigation("识别到领奖点「F 领取奖励」，按交互键领取")
+            self.send(view, reward=True)
+            return self.wait({"single", "double", "weekly_single"}, 10,
+                             reason="未确认历练奖励倍率页面", reward=True)
+        if view.page != "battle_done":
+            return None
+        return self._find_finished_reward_point()
+
+    def _find_finished_reward_point(self):
+        """在「历练完成」画面找到领奖点并按交互键，返回领奖倍率页。"""
+        self._report_navigation("识别到「历练完成」，正在寻找领奖点")
+        deadline = self.clock() + _FINISHED_PROMPT_WAIT
+        turns = 0
+        while True:
+            self.guard()
+            view = self.sample(reward=True)
+            if view.page == "reward_prompt":
+                self._report_navigation("找到领奖点「F 领取奖励」，按交互键领取")
+                self.send(view, reward=True)
+                return self.wait({"single", "double", "weekly_single"}, 10,
+                                 reason="未确认历练奖励倍率页面", reward=True)
+            if view.page in ("single", "double", "weekly_single"):
+                return view
+            if view.page != "battle_done":
+                raise RuntimeError(
+                    f"寻找领奖点时画面变成 {view.page}，未继续移动或领取")
+            if self.clock() < deadline:
+                self._sleep(.08)
+                continue
+            if turns >= _FINISHED_SEARCH_TURNS:
+                raise RuntimeError(
+                    "识别到「历练完成」，但原地等待并转动视角寻找后仍未看到"
+                    "「F 领取奖励」领奖点，停止操作")
+            turns += 1
+            self._turn("right")
+            self._report_navigation(
+                f"未看到领奖点，向右转动视角继续寻找（第 {turns}/{_FINISHED_SEARCH_TURNS} 步）")
+            deadline = self.clock() + _FINISHED_TURN_WAIT
 
     # ---- navigation ------------------------------------------------------
     def goto_list(self):
@@ -1632,7 +1708,8 @@ class TrainingFlow:
                     if view.page in ("reward_walk", "reward_prompt", "reward_scan", *_TURNS):
                         hold.release()
                         return view
-                    if view.page in ("result", "single", "double", "weekly_single"):
+                    if view.page in ("result", "single", "double", "weekly_single",
+                                     "battle_done"):
                         hold.release()
                         return view
                     action = self._combat_action(
@@ -1764,6 +1841,9 @@ class TrainingFlow:
         view = self._fight()
         if view.page in ("result", "single", "double", "weekly_single"):
             return view, baseline
+        if view.page == "battle_done":
+            # 战斗结束后先出现「历练完成」，约 8 秒后才出现「F 领取奖励」提示。
+            return self._find_finished_reward_point(), baseline
         view = self.wait({"reward_walk", "reward_prompt", "reward_scan", *_TURNS}, 14,
                          reason="未确认战后奖励指引，未移动或领奖", reward=True)
         view = self._approach(view, "reward_walk", "reward_prompt", reward=True)

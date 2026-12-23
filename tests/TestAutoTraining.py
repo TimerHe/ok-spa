@@ -40,6 +40,7 @@ from src.training_flow import (Scene, TrainingExhausted, TrainingSkip,
                                _REWARD_ALIGN_PX,
                                _REWARD_PROMPT_WAIT, _REWARD_SEARCH_TURNS,
                                _REWARD_TURN_LIMIT, _TURN_STEPS, _Word,
+                               _battle_finished,
                                _difficulty, _energy, _goal_choice, _goal_layout,
                                _goal_shift, _goal_scroll_step, _goal_words,
                                _reward_marker,
@@ -52,6 +53,7 @@ from src.training_reader import (TRAINING_DUNGEON_OPTIONS, TRAINING_GROUPS,
                                  TrainingBill, TrainingDetail,
                                  TrainingReader, TrainingReceipt, parse_bill,
                                  training_group, training_unit)
+from src import keybindings
 from tests.TestDailyRewards import FakeOcrTask, FakeSession, T, blank, put, world
 
 
@@ -443,18 +445,19 @@ class TestTrainingFlowRecognition(unittest.TestCase):
     def test_combat_requires_clock_objective_and_e_key_together(self):
         frame = np.zeros((1080, 1920, 3), np.uint8)
         present = {"combat_clock"}
+        task = SimpleNamespace(ocr=lambda **kwargs: [])  # no completion OCR on this frame
 
         def hit(name, *args, **kwargs):
             return (960, 540) if name in present else None
 
-        self.assertEqual(recognize(frame, object(), hit, in_run=True).page, "unknown")
+        self.assertEqual(recognize(frame, task, hit, in_run=True).page, "unknown")
         present.add("combat_objective")
-        self.assertEqual(recognize(frame, object(), hit, in_run=True).page, "unknown")
+        self.assertEqual(recognize(frame, task, hit, in_run=True).page, "unknown")
         present.add("combat_e_key")
-        self.assertEqual(recognize(frame, object(), hit, in_run=True).page, "battle")
+        self.assertEqual(recognize(frame, task, hit, in_run=True).page, "battle")
         present.remove("combat_objective")
         present.add("combat_objective_light")
-        self.assertEqual(recognize(frame, object(), hit, in_run=True).page, "battle")
+        self.assertEqual(recognize(frame, task, hit, in_run=True).page, "battle")
 
     def test_flow_keeps_last_frame_and_recognizer_history_for_diagnostics(self):
         session = FakeSession(world())
@@ -3787,6 +3790,151 @@ class TestWeeklyTrainingRecognition(unittest.TestCase):
         self.assertEqual([call.args[0] for call in wait.call_args_list],
                          [{"travel", "open_prompt", "difficulty", "enter"},
                           {"party"}, {"battle"}])
+
+
+class _ResumeWeeklyFlow(_FakeWeeklyFlow):
+    """Weekly flow that starts on the post-battle 历练完成 screen with a claim pending."""
+
+    def __init__(self, energy=240, claim=None):
+        super().__init__(energy)
+        self.pending = claim
+        self.resume_calls = 0
+
+    def resume_claim(self):
+        self.resume_calls += 1
+        claim, self.pending = self.pending, None
+        return claim
+
+
+class TestTrainingFinishedReward(unittest.TestCase):
+    """战斗结束后的「历练完成」画面：原地等领奖点，不重开、不重打。"""
+
+    @staticmethod
+    def _finished():
+        return _Word("历练完成", 119 / 1920, 269 / 1080)
+
+    def _flow(self):
+        clock = _FakeClock()
+        session = _FlowSession()
+        flow = TrainingFlow(SimpleNamespace(), session, "永恒与瞬息", lambda: None,
+                            clock=clock, sleep=clock.sleep)
+        return flow, session, clock
+
+    def test_completion_screen_uses_only_the_top_left_ocr_word(self):
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        with patch("src.training_flow._read", return_value=[self._finished()]) as read:
+            self.assertTrue(_battle_finished(object(), frame))
+        self.assertEqual(read.call_args.args[1:], (frame, (30, 235, 300, 320)))
+        with patch("src.training_flow._read", return_value=[]):
+            self.assertFalse(_battle_finished(object(), frame))
+        with patch("src.training_flow._read") as read:
+            self.assertFalse(_battle_finished(object(), np.zeros((720, 1280, 3), np.uint8)))
+        read.assert_not_called()
+
+    def test_completion_screen_is_routed_only_while_running(self):
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        no_hit = lambda *args, **kwargs: None
+        with patch("src.training_flow._read", return_value=[self._finished()]), \
+                patch("src.training_flow._reward_marker", return_value=Scene()):
+            self.assertEqual(recognize(frame, object(), no_hit, in_run=True,
+                                       target="永恒与瞬息").page, "battle_done")
+            self.assertEqual(recognize(frame, object(), no_hit,
+                                       target="永恒与瞬息").page, "unknown")
+            # 普通实战锻炼不启用周本的战后画面分支，行为保持不变。
+            self.assertEqual(recognize(frame, object(), no_hit, in_run=True).page, "unknown")
+
+    def test_resume_waits_in_place_then_presses_interact_to_reach_the_claim_page(self):
+        flow, session, clock = self._flow()
+        views = [Scene("battle_done"), Scene("battle_done"), Scene("reward_prompt"),
+                 Scene("reward_prompt"), Scene("weekly_single", (1131, 762), 240),
+                 Scene("weekly_single", (1131, 762), 240)]
+        flow.sample = lambda reward=False, in_run=False: views.pop(0)
+        claim = flow.resume_claim()
+        self.assertEqual(claim, Scene("weekly_single", (1131, 762), 240))
+        self.assertEqual(session.keys, [keybindings.key_for("interact")])
+        self.assertEqual(session.clicks, [])
+        self.assertEqual(views, [])
+        # 等待领奖点期间只在原地等待（没有转动视角、没有移动）。
+        self.assertLess(clock.now, 1.0)
+
+    def test_resume_stops_after_bounded_view_turns_without_prompt(self):
+        flow, session, clock = self._flow()
+        flow.sample = lambda reward=False, in_run=False: Scene("battle_done")
+        turns = []
+        flow._turn = lambda direction: turns.append(direction)
+        with self.assertRaisesRegex(RuntimeError, "仍未看到"):
+            flow._find_finished_reward_point()
+        self.assertEqual(turns, ["right"] * 11)
+        self.assertEqual(session.keys, [])
+        self.assertEqual(session.clicks, [])
+
+    def test_resume_only_claims_unfinished_post_battle_pages(self):
+        for page in ("world", "list", "battle", "result"):
+            flow, _, _ = self._flow()
+            flow.sample = lambda reward=False, in_run=False, page=page: Scene(page)
+            self.assertIsNone(flow.resume_claim())
+        for page in ("single", "double", "weekly_single"):
+            flow, _, _ = self._flow()
+            claim = Scene(page, (1131, 762), 240, alternate=(1290, 611))
+            flow.sample = lambda reward=False, in_run=False, claim=claim: claim
+            self.assertIs(flow.resume_claim(), claim)
+
+    def test_resume_rechecks_completion_ocr_when_plain_recognizer_is_unknown(self):
+        flow, _, _ = self._flow()
+        flow.sample = lambda reward=False, in_run=False: Scene()
+        flow.last_frame = np.zeros((1080, 1920, 3), np.uint8)
+        claim = Scene("weekly_single", (1131, 762), 240)
+        with patch("src.training_flow._battle_finished", return_value=True) as finished, \
+                patch.object(flow, "_find_finished_reward_point", return_value=claim) as find:
+            self.assertIs(flow.resume_claim(), claim)
+        finished.assert_called_once()
+        find.assert_called_once_with()
+
+    def test_reach_claim_after_battle_resumes_from_completion_screen(self):
+        flow, _, _ = self._flow()
+        flow._fight = Mock(return_value=Scene("battle_done"))
+        claim = Scene("weekly_single", (1131, 762), 240)
+        flow._find_finished_reward_point = Mock(return_value=claim)
+        with patch.object(flow, "wait") as wait:
+            result = flow._reach_claim_after_battle(240)
+        self.assertIs(result[0], claim)
+        self.assertEqual(result[1], 240)
+        wait.assert_not_called()
+
+    def test_runner_claims_the_pending_weekly_reward_without_reopening_the_list(self):
+        claim = Scene("weekly_single", (1131, 762), energy=240)
+        flow = _ResumeWeeklyFlow(240, claim)
+        runner = TrainingRunner(
+            FakeSession(world(), task=FakeOcrTask([])), dungeon="永恒与瞬息",
+            mode="fixed", limit_runs=1, stability_timeout=.03, poll=.001,
+            combat_timeout=12, journal=PendingChargeLedger())
+        runner.flow = flow
+        report = runner.run()
+        self.assertEqual(report.outcome, "completed")
+        self.assertTrue(report.returned_home)
+        self.assertEqual(flow.resume_calls, 1)
+        self.assertEqual(report.started_battles, 0)
+        self.assertEqual((report.confirmed_runs, report.confirmed_points), (1, 60))
+        self.assertNotIn("goto_list", [call[0] for call in flow.calls])
+        self.assertNotIn("enter", [call[0] for call in flow.calls])
+        self.assertIn(("choose_rate", "weekly_single", "weekly_single", 240), flow.calls)
+        self.assertIn(("confirm", "weekly_single"), flow.calls)
+        self.assertIn(("exit_result", "result"), flow.calls)
+
+    def test_runner_refuses_to_claim_a_pending_reward_it_cannot_afford(self):
+        claim = Scene("weekly_single", (1131, 762), energy=30)
+        flow = _ResumeWeeklyFlow(30, claim)
+        runner = TrainingRunner(
+            FakeSession(world(), task=FakeOcrTask([])), dungeon="永恒与瞬息",
+            mode="fixed", limit_runs=1, stability_timeout=.03, poll=.001,
+            combat_timeout=12, journal=PendingChargeLedger())
+        runner.flow = flow
+        report = runner.run()
+        self.assertEqual(report.outcome, "failed")
+        self.assertEqual(report.confirmed_runs, 0)
+        self.assertIn("从战后画面续接时", report.reason)
+        self.assertFalse(any(call[0] in ("confirm", "goto_list", "enter")
+                             for call in flow.calls))
 
 
 if __name__ == "__main__":
