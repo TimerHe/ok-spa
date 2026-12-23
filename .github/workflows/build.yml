@@ -21,6 +21,15 @@ jobs:
         with:
           lfs: true
 
+      - name: Check release notes
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $notes = Join-Path '.github/release-notes' "$env:RELEASE_TAG.md"
+          if (-not (Test-Path -LiteralPath $notes -PathType Leaf)) { throw "Missing release notes for ${env:RELEASE_TAG}: $notes" }
+          if ([string]::IsNullOrWhiteSpace((Get-Content -Raw -Encoding UTF8 -LiteralPath $notes))) { throw "Release notes are empty: $notes" }
+
       - name: Set up Python 3.12
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
@@ -92,30 +101,8 @@ jobs:
           generate_release_notes: false
           prerelease: ${{ env.APP_PRERELEASE == 'true' }}
           fail_on_unmatched_files: true
-          # 每条更新公告都必须以下载指引开头；修改说明时不要删除这一段。
-          body: |
-            > [!IMPORTANT]
-            > **下载指引**：Windows 用户推荐下载 **`*-setup-*-http-update.exe`**：安装后通过 ZIP 更新，无需 Git 或 pip。也可下载原版 **`*-setup-*.exe`**（使用 Git 和 pip 更新）或 **`*-full-*.zip`** 便携包（完整解压到单独文件夹后运行目录内的启动脚本，内嵌 Python 3.12 与依赖，免安装）。
-            > **HTTP 安装版与原版安装版**请分别安装到独立目录，不要相互覆盖；两者各自使用独立的卸载入口。
-            > **`*-update.json`** 仅用于客户端自动更新，请勿手动下载覆盖。
-            > **自动更新**：客户端会优先下载与当前版本匹配的 `*-patch-*.zip` 增量补丁包，只替换发生变化的文件；没有匹配补丁或补丁校验失败时会自动回退到按需或全量更新。补丁包仅供客户端使用，请勿手动解压覆盖。
-            > 交流 QQ 群：**230128311**
-            > [已有 Mirror酱 CDK？前往 Mirror 酱 高速下载](https://mirrorchyan.com/zh/projects?rid=yiboTvT_ok-spa&source=ok-spa-release)
-
-            ### 🚀 优化与修复
-
-            - **红藤秘弈 · 自动续局**：在选关界面优先识别并点击「继续游戏」，不再把难度卡片上的「红藤尽头」「结算」误判为通关结算；尚未识别到继续按钮时停止操作，不盲点其他入口。
-            - **红藤秘弈 · 牌桌胜利奖励**：完善胜利奖励界面的识别，即使部分文字未被识别，也会先点击领取奖励再交回推关流程，避免将牌桌内结算与通关结算混淆。
-            - **红藤秘弈 · 名称校对**：更正参考文案中「强盗」的识别名称，与游戏内用字保持一致。
-            - **城市地产**：修复读取地产界面时缺少几何信息导入而无法继续识别的问题。
-            - **测试版更新**：修复 Mirror 酱路线在开启「检查测试版本」后仍只查询稳定版的问题。现在会合并显示稳定版与测试版，并为测试版选择对应的 beta 下载通道；不开启时仍只检查稳定版。
-
-            ### 🛠️ 开发与维护
-
-            - **分级测试**：`run_tests.py` 支持按测试文件名、测试路径、源码模块或改动文件筛选相关用例，并可只列出选择结果；迭代时跑相关用例，提交和 CI 仍跑全量门禁，未匹配到测试时明确报错。
-            - **依赖分层**：将配置项定义、点击节奏、子会话日志、错误截图目录和确认对话框提取为底层共享模块，解除任务识别与界面之间的循环依赖，并增加依赖分层与回归测试守卫。
-            - **离线游戏数据校验**：新增 `tools/game_kb`，可从官方资源包导出卡牌数值与文案，并构建仅供本地离线检索的对话知识库；商店权重、拉格成长与参考文案名称可对照官方配置校验。这些数据只在开发和测试中使用，任务运行时不读取资源包或知识库。
-
+          # 每个标签使用自己的说明文件；缺少当前标签的文件时，前置检查会让构建停止，避免沿用旧版本的更新日志。
+          body_path: .github/release-notes/${{ github.ref_name }}.md
           files: pyappify_dist/*
 
       - name: Trigger MirrorChyanUploading

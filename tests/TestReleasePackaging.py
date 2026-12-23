@@ -124,23 +124,50 @@ class TestReleasePackaging(unittest.TestCase):
         self.assertGreater(trigger_index, release_index)
 
         release = steps[release_index]
-        body_lines = [line for line in release["with"]["body"].splitlines() if line.strip()]
+        self.assertNotIn("body", release["with"])
+        self.assertEqual(
+            release["with"].get("body_path"),
+            ".github/release-notes/${{ github.ref_name }}.md",
+        )
+        self.assertEqual(release["with"].get("generate_release_notes"), "false")
+        check_notes_index = next(
+            i for i, step in enumerate(steps) if step.get("name") == "Check release notes"
+        )
+        build_index = next(i for i, step in enumerate(steps) if step.get("id") == "build-app")
+        self.assertLess(check_notes_index, build_index)
+
         mirror_line = (
             "[已有 Mirror酱 CDK？前往 Mirror 酱 高速下载]"
             "(https://mirrorchyan.com/zh/projects?rid=yiboTvT_ok-spa&source=ok-spa-release)"
         )
-        guide_start = next(i for i, line in enumerate(body_lines) if line.startswith("> **下载指引**"))
-        guide_lines = []
-        for line in body_lines[guide_start:]:
-            if not line.startswith(">"):
-                break
-            guide_lines.append(line.removeprefix("> "))
-        qq_index = next(i for i, line in enumerate(guide_lines) if line.startswith("交流 QQ 群："))
-        self.assertEqual(guide_lines[qq_index + 1:], [mirror_line])
-        self.assertNotEqual(body_lines[-1], mirror_line)
-        body = release["with"]["body"]
-        for stale in ("Allow Offline-Verified Actions", "离线证据", "验证等级", "离线验证放行", "开启放行"):
-            self.assertNotIn(stale, body)
+        notes_files = sorted((ROOT / ".github" / "release-notes").glob("v*.md"))
+        self.assertTrue(notes_files)
+        for notes_file in notes_files:
+            with self.subTest(notes=notes_file.name):
+                body = notes_file.read_text(encoding="utf-8")
+                body_lines = [line for line in body.splitlines() if line.strip()]
+                guide_start = next(
+                    i for i, line in enumerate(body_lines) if line.startswith("> **下载指引**")
+                )
+                guide_lines = []
+                for line in body_lines[guide_start:]:
+                    if not line.startswith(">"):
+                        break
+                    guide_lines.append(line.removeprefix("> "))
+                qq_index = next(
+                    i for i, line in enumerate(guide_lines) if line.startswith("交流 QQ 群：")
+                )
+                self.assertEqual(guide_lines[qq_index + 1:], [mirror_line])
+                self.assertNotEqual(body_lines[-1], mirror_line)
+                self.assertTrue(any(line.startswith("#") for line in body_lines if not line.startswith(">")))
+                for stale in ("Allow Offline-Verified Actions", "离线证据", "验证等级", "离线验证放行", "开启放行"):
+                    self.assertNotIn(stale, body)
+
+        v1_0_2 = (ROOT / ".github" / "release-notes" / "v1.0.2.md").read_text(encoding="utf-8")
+        self.assertIn("抽卡分析", v1_0_2)
+        self.assertIn("测试版更新", v1_0_2)
+        for previous_only in ("红藤秘弈 · 自动续局", "城市地产", "离线游戏数据校验"):
+            self.assertNotIn(previous_only, v1_0_2)
         trigger = steps[trigger_index]
         self.assertEqual(trigger["if"], "github.repository_owner == 'yiboTvT'")
         self.assertIn('mirrorchyan.yml -f tag="$RELEASE_TAG"', trigger["run"])

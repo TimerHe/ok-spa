@@ -44,7 +44,8 @@ Use `scripts/next_tag.py` to calculate tags; it ignores tags outside these forma
    ```
 
    If no repository `.venv` exists, run the script with available Python. If remote tag lookup fails, stop before creating a version tag rather than guessing from stale local tags.
-5. Stage only the intended files, inspect `git diff --cached`, then create the commit:
+5. Before committing a release, create `.github/release-notes/<calculated-tag>.md` with the user-facing changes in that release. Keep the shared download guide and QQ group link at the top of the file; do not copy the previous release's feature list. Add the new file to the intended files below. The tagged build fails when this file is missing or empty.
+6. Stage only the intended files, inspect `git diff --cached`, then create the commit:
 
    ```powershell
    git add -- <intended-files>
@@ -54,14 +55,14 @@ Use `scripts/next_tag.py` to calculate tags; it ignores tags outside these forma
    ```
 
    Do not create an empty commit unless the user explicitly requests it.
-6. Create an annotated tag on the newly created commit, matching this repository's existing tags:
+7. Create an annotated tag on the newly created commit, matching this repository's existing tags:
 
    ```powershell
    git tag -a "<calculated-tag>" -m "<calculated-tag>"
    git show --no-patch --decorate HEAD
    ```
 
-7. Push the commit and annotated tag to the publishing remote, typically `origin`, unless the user explicitly requested local-only operation:
+8. Push the commit and annotated tag to the publishing remote, typically `origin`, unless the user explicitly requested local-only operation:
 
    ```powershell
    git push origin HEAD "<calculated-tag>"
@@ -69,11 +70,11 @@ Use `scripts/next_tag.py` to calculate tags; it ignores tags outside these forma
 
    Verify that the push succeeded before reporting the deployment complete.
 
-8. Report the commit subject, tag, remote, and whether the push succeeded.
+9. Report the commit subject, tag, remote, and whether the push succeeded.
 
 ## Guardrails
 
-- Never rewrite, move, or delete an existing tag as part of deployment.
+- Never move or delete an existing tag as part of deployment; a published release's notes must instead be corrected on its existing GitHub Release.
 - Never include merge commits when choosing the commit-message language.
 - Never infer a successful release from a local tag alone; report push success separately from CI publishing.
 - Do not push when the user explicitly requests a local-only commit or tag.
