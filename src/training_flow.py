@@ -20,7 +20,7 @@ import unicodedata
 import cv2
 import numpy as np
 
-from src.activity_nav import NavigationError, make_hit, walk_hold_seconds
+from src.activity_nav import NavigationError, load_templates, make_hit, walk_hold_seconds
 from src.camera_control import (
     TURN_STEPS as _TURN_STEPS,
     turn_anchor_x as _turn_anchor_x,
@@ -109,6 +109,13 @@ _REWARD_ALIGN_PX = 64
 _FINISHED_PROMPT_WAIT = 12.0
 _FINISHED_TURN_WAIT = 2.5
 _FINISHED_SEARCH_TURNS = 11
+# 重案回顾战后「历练完成」画面上的奖励光点：由模板 57 的奖励点标注裁剪
+# （1920x1080 上的 (841,305)-(1000,400)，159x95）。 光点越远越小，走近则
+# 变大，所以在固定 ROI 里做多尺度匹配；只在识别出「历练完成」后使用。
+_WEEKLY_POINT_TEMPLATE = "training_weekly_point"
+_WEEKLY_POINT_ROI = (288, 151, 1632, 972)
+_WEEKLY_POINT_SCALES = (.40, .48, .55, .62, .72, .85, .95, 1.0, 1.1, 1.25)
+_WEEKLY_POINT_SCORE = .81
 _LEVEL_TEMPLATES = (
     "training_level_selected",
     "training_level_row",
@@ -579,6 +586,43 @@ def _battle_finished(task, frame):
                for word in _read(task, frame, (30, 235, 300, 320)))
 
 
+def _weekly_reward_point(frame):
+    """在「历练完成」画面上定位奖励光点，返回全帧中心；未确认时返回 None。
+
+    光点的大小随距离变化（录屏里约 0.40 到 1.25 倍），因此用固定 ROI 内的
+    多尺度模板匹配取最高分。阈值由真实帧标定：无光点的战后帧最高 0.804，
+    可见光点的帧最低 0.825；再低就会被背景亮斑误认成领奖点。
+    """
+    if frame is None or frame.shape[:2] != (1080, 1920):
+        return None
+    try:
+        template = load_templates().get(_WEEKLY_POINT_TEMPLATE)
+    except NavigationError:
+        return None
+    if template is None:
+        return None
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    x1, y1, x2, y2 = _WEEKLY_POINT_ROI
+    roi = gray[y1:y2, x1:x2]
+    base = cv2.cvtColor(template, cv2.COLOR_BGR2GRAY)
+    best = None
+    for scale in _WEEKLY_POINT_SCALES:
+        width = max(1, round(base.shape[1] * scale))
+        height = max(1, round(base.shape[0] * scale))
+        if roi.shape[1] < width or roi.shape[0] < height:
+            continue
+        small = cv2.resize(base, (width, height), interpolation=cv2.INTER_AREA)
+        result = cv2.matchTemplate(roi, small, cv2.TM_CCOEFF_NORMED)
+        np.nan_to_num(result, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
+        _, score, _, loc = cv2.minMaxLoc(result)
+        if best is None or score > best[0]:
+            best = (score, loc, width, height)
+    if best is None or best[0] < _WEEKLY_POINT_SCORE:
+        return None
+    _, loc, width, height = best
+    return (x1 + loc[0] + width // 2, y1 + loc[1] + height // 2)
+
+
 def _reward_distance_visible(frame, centre_x, centre_y):
     """Require the distance readout that accompanies a reachable reward.
 
@@ -993,7 +1037,17 @@ def recognize(frame, task, hit, in_run=False, target=EXERCISE):
     if key and mark("take", 1021, 505, 1223, 630, .84):
         return Scene("reward_prompt")
     if weekly and in_run and _battle_finished(task, frame):
-        return Scene("battle_done")
+        point = _weekly_reward_point(frame)
+        if point is None:
+            return Scene("battle_done")
+        # 光点可能离得很远：按它在画面中的横向位置转向/前进，与普通战后
+        # 领奖标记共用 _approach(reward=True) 的前进与转视角状态机。
+        dx = point[0] - 960
+        if abs(dx) <= _REWARD_ALIGN_PX:
+            return Scene("reward_walk", reward_dx=dx)
+        turn = "right" if dx > 0 else "left"
+        return Scene("reward_" + turn + ("_small" if abs(dx) < 340 else ""),
+                     reward_dx=dx)
     if in_run:
         return unknown if key else _reward_marker(frame, hit)
     if key and mark("start", 1021, 505, 1223, 630, .86):
@@ -1297,6 +1351,10 @@ class TrainingFlow:
         while True:
             self.guard()
             view = self.sample(reward=True)
+            if view.page in ("reward_walk", "reward_scan", *_TURNS):
+                # 光点可能还不在「F 领取奖励」的交互范围内：像普通世界领奖
+                # 标记一样按它的横向位置转向、向前走到提示出现为止。
+                view = self._approach(view, "reward_walk", "reward_prompt", reward=True)
             if view.page == "reward_prompt":
                 self._report_navigation("找到领奖点「F 领取奖励」，按交互键领取")
                 self.send(view, reward=True)
@@ -1525,6 +1583,9 @@ class TrainingFlow:
         if reward:
             routes.update(_TURNS)
             routes.add("reward_scan")
+            # 周本战后光点暂时丢失时识别器返回 battle_done；对领奖导航而言
+            # 它与无标记的 reward_scan 同义（原地等待或转向寻找，不盲走）。
+            routes.add("battle_done")
         if view.page not in routes:
             return view
         state = _ApproachState(routes=routes, reward=reward)
@@ -1551,7 +1612,7 @@ class TrainingFlow:
                     (not reward and state.moves < _REWARD_WALK_STEPS)
                     or (reward and state.walk_moves < _REWARD_WALK_STEPS)):
                 self._approach_walk(state)
-            elif reward and view.page == "reward_scan":
+            elif reward and view.page in ("reward_scan", "battle_done"):
                 view, finished = self._approach_scan(view, state, prompt)
                 if finished:
                     return view
@@ -1614,7 +1675,7 @@ class TrainingFlow:
                 polled = self.sample(True)
                 if polled.page == prompt:
                     return polled, True
-                if polled.page != "reward_scan":
+                if polled.page not in ("reward_scan", "battle_done"):
                     break
             return polled, False
 

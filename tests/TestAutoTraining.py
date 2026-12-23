@@ -19,7 +19,7 @@ from ok.device.interaction_methods import (
     PynputInteraction as FrameworkPynputInteraction,
 )
 
-from src.activity_nav import NavigationError, make_hit
+from src.activity_nav import NavigationError, load_templates, make_hit
 from src.daily import ModuleResult
 from src.daily_rewards import RewardsError
 from src.daily_rewards_reader import gray
@@ -3835,6 +3835,7 @@ class TestTrainingFinishedReward(unittest.TestCase):
         frame = np.zeros((1080, 1920, 3), np.uint8)
         no_hit = lambda *args, **kwargs: None
         with patch("src.training_flow._read", return_value=[self._finished()]), \
+                patch("src.training_flow._weekly_reward_point", return_value=None), \
                 patch("src.training_flow._reward_marker", return_value=Scene()):
             self.assertEqual(recognize(frame, object(), no_hit, in_run=True,
                                        target="永恒与瞬息").page, "battle_done")
@@ -3842,6 +3843,61 @@ class TestTrainingFinishedReward(unittest.TestCase):
                                        target="永恒与瞬息").page, "unknown")
             # 普通实战锻炼不启用周本的战后画面分支，行为保持不变。
             self.assertEqual(recognize(frame, object(), no_hit, in_run=True).page, "unknown")
+
+    def test_completion_screen_steers_toward_the_weekly_reward_glow(self):
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        no_hit = lambda *args, **kwargs: None
+        cases = [
+            ((1100, 500), Scene("reward_right_small", reward_dx=140)),
+            ((850, 500), Scene("reward_left_small", reward_dx=-110)),
+            ((300, 500), Scene("reward_left", reward_dx=-660)),
+            ((1300, 500), Scene("reward_right", reward_dx=340)),
+            ((1000, 500), Scene("reward_walk", reward_dx=40)),
+        ]
+        for point, expected in cases:
+            with self.subTest(point=point), \
+                    patch("src.training_flow._read", return_value=[self._finished()]), \
+                    patch("src.training_flow._weekly_reward_point", return_value=point):
+                view = recognize(frame, object(), no_hit, in_run=True, target="永恒与瞬息")
+            self.assertEqual(view, expected)
+
+    def test_weekly_reward_glow_template_is_found_through_the_real_asset(self):
+        from src.training_flow import _weekly_reward_point
+        template = load_templates()["training_weekly_point"]
+        height, width = template.shape[:2]
+        rng = np.random.default_rng(57)
+        # A deterministic textured backdrop so the normalised correlation is
+        # defined; the pasted glow patch is the only thing that matches.
+        backdrop = rng.integers(0, 200, size=(1080, 1920, 3), dtype=np.uint8)
+        for scale in (.5, .85, 1.0):
+            with self.subTest(scale=scale):
+                glow = cv2.resize(template, (round(width * scale), round(height * scale)),
+                                  interpolation=cv2.INTER_AREA)
+                h, w = glow.shape[:2]
+                frame = backdrop.copy()
+                frame[450:450 + h, 800:800 + w] = glow
+                point = _weekly_reward_point(frame)
+                self.assertIsNotNone(point)
+                self.assertLessEqual(abs(point[0] - (800 + w // 2)), 2)
+                self.assertLessEqual(abs(point[1] - (450 + h // 2)), 2)
+        self.assertIsNone(_weekly_reward_point(backdrop))
+
+    def test_finished_screen_walks_to_the_glow_then_presses_interact(self):
+        flow, session, clock = self._flow()
+        views = [Scene("reward_walk", reward_dx=10), Scene("reward_prompt"),
+                 Scene("weekly_single", (1131, 762), 240),
+                 Scene("weekly_single", (1131, 762), 240)]
+        flow.sample = lambda reward=False, in_run=False: views.pop(0)
+        approach = Mock(return_value=Scene("reward_prompt"))
+        flow._approach = approach
+        claim = flow._find_finished_reward_point()
+        self.assertEqual(claim, Scene("weekly_single", (1131, 762), 240))
+        self.assertEqual(approach.call_args.args,
+                         (Scene("reward_walk", reward_dx=10), "reward_walk", "reward_prompt"))
+        self.assertEqual(approach.call_args.kwargs, {"reward": True})
+        self.assertEqual(session.keys, [keybindings.key_for("interact")])
+        self.assertEqual(session.clicks, [])
+        self.assertEqual(views, [])
 
     def test_resume_waits_in_place_then_presses_interact_to_reach_the_claim_page(self):
         flow, session, clock = self._flow()

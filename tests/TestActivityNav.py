@@ -46,8 +46,9 @@ class TestActivityTemplates(unittest.TestCase):
     def test_all_navigation_templates_are_loaded(self):
         templates = activity_nav.load_templates()
         # 51 navigation templates plus 125 training/combat templates copied from
-        # the same ok-sp 1920x1080 calibration set.
-        self.assertEqual(len(templates), 176)
+        # the same ok-sp 1920x1080 calibration set, plus the weekly-boss reward
+        # glow crop taken from template 57.
+        self.assertEqual(len(templates), 177)
         self.assertEqual(activity_nav.missing_templates("coffee"), [])
         self.assertEqual(activity_nav.missing_templates("vine"), [])
 
