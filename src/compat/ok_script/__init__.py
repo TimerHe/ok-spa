@@ -323,15 +323,30 @@ def attach_executor_clock(executor, *, clock):
         return False
 
 
-def force_release_input(interaction, kind, name):
+def force_release_input(interaction, kind, name, owner=None):
     """Release a held mouse button or key without ok-script's focus gate.
 
     The adapter lives in ``src.compat.ok_script.forced_release``; this facade
     only exposes it so callers do not import framework internals themselves.
+    ``owner`` (executor or task) scopes the release of task-owned inputs such
+    as navigation keys pressed by a real keyboard.
     """
     from src.compat.ok_script.forced_release import force_release_input as _force
 
-    return _force(interaction, kind, name)
+    return _force(interaction, kind, name, owner=owner)
+
+
+def release_navigation_key(key, owner=None):
+    """Release a real-keyboard navigation key pressed by ``navigation.py``.
+
+    Exposed on the facade so ``forced_release`` can reach the navigation
+    module without importing it directly: ``navigation`` marks its held keys
+    in ``src.held_inputs``, which calls back into ``forced_release``.  Only
+    the task that pressed the key may release it when ``owner`` is given.
+    """
+    from src.compat.ok_script.navigation import release_navigation_key as _release
+
+    return _release(key, owner=owner)
 
 
 def install(app=None, *, rid=None, mode="full"):

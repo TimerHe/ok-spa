@@ -10,7 +10,9 @@ import win32con
 
 import src.compat.ok_script.cursor_sync as cursor_sync
 from src.compat.ok_script.cursor_sync import CursorSyncBackground, WM_ACTIVATEAPP
+from src.held_inputs import held_controls, release_held_inputs
 from src.input_guard import is_background_interaction, is_foreground_interaction
+from src.task_diagnostics import TaskDiagnosticsMixin
 
 SCREEN_OFFSET = (1000, 500)
 GAME_HWND = 0x200
@@ -51,12 +53,20 @@ class CursorSyncTestBase(unittest.TestCase):
         self.raise_after_down = False
         self.raise_after_real_down = False
         self.point_hits = True
+        self.window_shown = True
+        self.window_iconic = False
         self.real_buttons = []
         self.wheels = []
         patches = [
             patch.object(cursor_sync.win32gui, "GetForegroundWindow",
                          side_effect=lambda: self.foreground_hwnd),
             patch.object(cursor_sync.win32gui, "IsWindow", return_value=True),
+            patch.object(cursor_sync.win32gui, "IsWindowVisible",
+                         side_effect=lambda hwnd: self.window_shown),
+            patch.object(cursor_sync.win32gui, "IsIconic",
+                         side_effect=lambda hwnd: self.window_iconic),
+            patch.object(cursor_sync.win32gui, "GetAncestor",
+                         side_effect=lambda hwnd, flag: hwnd),
             patch.object(cursor_sync.win32gui, "ClientToScreen",
                          side_effect=lambda hwnd, pt: (pt[0] + SCREEN_OFFSET[0], pt[1] + SCREEN_OFFSET[1])),
             patch.object(cursor_sync.win32gui, "ScreenToClient",
@@ -342,6 +352,11 @@ class TestCursorSyncHold(CursorSyncTestBase):
         self.assertFalse(self.interaction.mouse_down(key="left"))
         self.assertEqual(self.real_buttons, [])
         self.assertEqual(self.interaction._held_mouse_keys, set())
+        # 光标已放到目标点才开始等落定：放弃时也必须归还，不能把用户光标丢在原地。
+        self.assertEqual(self.cursor, [(10, 10)])
+        ownership = self.interaction.input_ownership()
+        self.assertFalse(ownership.borrowed_cursor)
+        self.assertEqual(ownership.mouse, frozenset())
 
     def test_mixed_hold_modes_release_the_right_way(self):
         # 后台按下（投递消息）后再切到前台释放：真实键未按下，只发投递抬起。
@@ -617,6 +632,284 @@ class TestCursorSyncClassification(unittest.TestCase):
         self.assertEqual(en[1][0], "CursorSyncBackground")
         self.assertEqual(en[1][1], "Background, experimental, compatibility unconfirmed")
         self.assertEqual(en[2], 2)
+
+
+class TestCursorSyncOwnership(CursorSyncTestBase):
+    """输入所有权契约：只持有、只释放本后端真正操作过的控件。"""
+
+    def test_background_hold_exposes_ownership_and_release_is_idempotent(self):
+        self.assertTrue(self.interaction.mouse_down(key="left"))
+        held = self.interaction.input_ownership()
+        self.assertEqual(held.mouse, frozenset({"left"}))
+        self.assertEqual(held.keys, frozenset())
+        self.assertFalse(held.borrowed_cursor)
+        self.assertTrue(held.owns_mouse(" LEFT "))
+        self.assertFalse(held.owns_mouse("right"))
+        self.assertFalse(held.owns_key("left"))
+
+        self.assertTrue(self.interaction.mouse_up(key="left"))
+        released = self.interaction.input_ownership()
+        self.assertEqual(released.mouse, frozenset())
+        self.assertGreater(released.epoch, held.epoch)
+        # 不是本后端按下的键：重复抬起/抬起别的键都必须是无声的空操作。
+        self.assertFalse(self.interaction.mouse_up(key="left"))
+        self.assertFalse(self.interaction.mouse_up(key="right"))
+        self.assertEqual(len(self.messages_of(win32con.WM_LBUTTONUP)), 1)
+        self.assertEqual(self.messages_of(win32con.WM_RBUTTONUP), [])
+        self.assertEqual(self.interaction.input_ownership().epoch, released.epoch)
+
+    def test_invalid_window_rejects_mouse_and_keyboard_without_touching_cursor(self):
+        for label, flags in (("hidden", {"window_shown": False}), ("minimized", {"window_iconic": True})):
+            with self.subTest(state=label):
+                for name, value in flags.items():
+                    setattr(self, name, value)
+                self.assertFalse(self.interaction.click(150, 260))
+                self.assertIs(self.interaction.last_click_succeeded, False)
+                self.assertFalse(self.interaction.mouse_down(key="left"))
+                self.assertFalse(self.interaction.scroll(150, 260, -1))
+                self.assertFalse(self.interaction.send_key_down("w"))
+                self.assertEqual(self.messages, [])
+                self.assertEqual(self.cursor_set_calls, [])
+                self.assertEqual(self.cursor, [(10, 10)])
+                self.assertEqual(self.real_buttons, [])
+                ownership = self.interaction.input_ownership()
+                self.assertEqual(ownership.mouse, frozenset())
+                self.assertEqual(ownership.keys, frozenset())
+
+    def test_occluded_background_target_is_still_clicked_by_posted_messages(self):
+        # 后台投递不依赖光标命中判定：命中探针报 False 时仍要正常投递点击。
+        self.point_hits = False
+        self.assertTrue(self.interaction.click(150, 260))
+        self.assertEqual(len(self.messages_of(win32con.WM_LBUTTONDOWN)), 1)
+        self.assertEqual(len(self.messages_of(win32con.WM_LBUTTONUP)), 1)
+        self.assertEqual(self.real_buttons, [])
+        self.assertEqual(self.cursor, [(10, 10)])
+        self.assertEqual(self.interaction.input_ownership().mouse, frozenset())
+
+    def test_background_scroll_moves_in_client_coordinates_before_wheeling_screen_point(self):
+        self.interaction.scroll(150, 260, -1)
+        wheel = self.messages_of(win32con.WM_MOUSEWHEEL)
+        moves = self.messages_of(win32con.WM_MOUSEMOVE)
+        self.assertEqual(len(wheel), 1)
+        self.assertEqual(len(moves), 1)
+        # 先让鼠标消息落在控件上（客户区坐标），再带屏幕坐标滚轮。
+        self.assertLess(self.messages.index(moves[0]), self.messages.index(wheel[0]))
+        self.assertEqual(self.lparam_xy(moves[0][3]), (150, 260))
+        self.assertEqual(self.lparam_xy(wheel[0][3]), (1000 + 150, 500 + 260))
+        self.assertEqual((wheel[0][2] >> 16) & 0xFFFF, (-win32con.WHEEL_DELTA) & 0xFFFF)
+        self.assertEqual(self.wheels, [])
+
+    def test_keyboard_ownership_tracks_posted_keys_only(self):
+        self.assertTrue(self.interaction.send_key_down("w"))
+        held = self.interaction.input_ownership()
+        self.assertEqual(held.keys, frozenset({"w"}))
+        self.assertTrue(held.owns_key("W"))
+        self.assertFalse(held.owns_mouse("w"))
+        self.assertTrue(self.interaction.send_key_up("w"))
+        self.assertEqual(self.interaction.input_ownership().keys, frozenset())
+        # 未按下的键不抬起，也不动 epoch。
+        epoch = self.interaction.input_ownership().epoch
+        self.assertFalse(self.interaction.send_key_up("w"))
+        self.assertEqual(self.interaction.input_ownership().epoch, epoch)
+
+    def test_foreground_hold_borrows_and_returns_the_cursor(self):
+        self.foreground_hwnd = GAME_HWND
+        self.assertTrue(self.interaction.mouse_down(key="left"))
+        held = self.interaction.input_ownership()
+        self.assertTrue(held.borrowed_cursor)
+        self.assertEqual(held.mouse, frozenset({"left"}))
+        self.assertTrue(self.interaction.mouse_up(key="left"))
+        after = self.interaction.input_ownership()
+        self.assertFalse(after.borrowed_cursor)
+        self.assertEqual(after.mouse, frozenset())
+        self.assertEqual(self.cursor, [(10, 10)])
+        self.assertGreater(after.epoch, held.epoch)
+
+    def test_foreground_hold_returns_borrowed_cursor_when_target_becomes_covered(self):
+        self.foreground_hwnd = GAME_HWND
+
+        def cover(_seconds):
+            self.point_hits = False
+
+        self.on_sleep = cover
+        self.assertFalse(self.interaction.mouse_down(key="left"))
+        self.assertEqual(self.real_buttons, [])
+        self.assertEqual(self.cursor_set_calls, [(1000 + 960, 500 + 540), (10, 10)])
+        self.assertEqual(self.cursor, [(10, 10)])
+        ownership = self.interaction.input_ownership()
+        self.assertEqual(ownership.mouse, frozenset())
+        self.assertFalse(ownership.borrowed_cursor)
+
+    def test_foreground_hold_sends_real_up_and_restores_cursor_when_bookkeeping_raises(self):
+        self.foreground_hwnd = GAME_HWND
+        original = self.interaction._note_pressed
+
+        def note_then_fail(*args, **kwargs):
+            original(*args, **kwargs)
+            raise RuntimeError("injected bookkeeping failure")
+
+        with patch.object(self.interaction, "_note_pressed", side_effect=note_then_fail):
+            with self.assertLogs(cursor_sync.logger.logger, level="WARNING"):
+                self.assertFalse(self.interaction.mouse_down(key="left"))
+        self.assertEqual(self.real_buttons, [(True, "left"), (False, "left")])
+        self.assertEqual(self.cursor, [(10, 10)])
+        ownership = self.interaction.input_ownership()
+        self.assertEqual(ownership.mouse, frozenset())
+        self.assertFalse(ownership.borrowed_cursor)
+
+    def test_foreground_click_reports_failure_and_keeps_ownership_when_both_releases_fail(self):
+        self.foreground_hwnd = GAME_HWND
+        original = cursor_sync._real_button
+
+        def flaky(down, key):
+            if down:
+                original(down, key)
+                return
+            raise OSError("button release unavailable")
+
+        with patch.object(cursor_sync, "_real_button", side_effect=flaky):
+            with self.assertLogs(cursor_sync.logger.logger, level="WARNING"):
+                self.assertFalse(self.interaction.click(150, 260))
+        # 两次抬起尝试都失败：不能报告成功，所有权保留给调用方/统一清理入口重试。
+        self.assertEqual(self.real_buttons, [(True, "left")])
+        ownership = self.interaction.input_ownership()
+        self.assertTrue(ownership.owns_mouse("left"))
+        self.assertFalse(ownership.borrowed_cursor)
+        self.assertIs(self.interaction.last_click_succeeded, False)
+        self.assertEqual(self.cursor, [(10, 10)])
+        # 后端恢复后仍能抬起这个键，所有权随后清空。
+        self.assertTrue(self.interaction.mouse_up(key="left"))
+        self.assertEqual(self.real_buttons, [(True, "left"), (False, "left")])
+        self.assertEqual(self.interaction.input_ownership().mouse, frozenset())
+
+    def test_destroy_releases_posted_buttons_keys_and_forgets_unknown_window_holds(self):
+        self.assertTrue(self.interaction.mouse_down(key="left"))
+        self.assertTrue(self.interaction.send_key_down("w"))
+        self.assertTrue(self.interaction.send_key_down("a"))
+        self.assertTrue(self.interaction.mouse_down(key="right"))
+        # 窗口在销毁前已不可见：投递抬起可能发不出去，但所有权仍必须被放弃。
+        self.window_shown = False
+        self.interaction.on_destroy()
+        ownership = self.interaction.input_ownership()
+        self.assertEqual(ownership.mouse, frozenset())
+        self.assertEqual(ownership.keys, frozenset())
+        self.assertFalse(ownership.borrowed_cursor)
+        epoch = ownership.epoch
+        self.interaction.on_destroy()
+        self.assertEqual(self.interaction.input_ownership().epoch, epoch)
+
+
+class _LedgerExecutor:
+    """带 ``interaction`` 的弱引用可用对象，替代不可弱引用的 SimpleNamespace。"""
+
+    def __init__(self, interaction):
+        self.interaction = interaction
+
+
+class _RawLedgerTask:
+    """ok-script BaseTask 的最小替身：提供真实输入方法，由诊断混入包装。"""
+
+    def __init__(self, interaction):
+        self.executor = _LedgerExecutor(interaction)
+
+    @property
+    def interaction(self):
+        return self.executor.interaction
+
+    # 与 ok-script BaseInteraction 一样使用具名参数：诊断混入靠签名绑定 key 名称。
+    def mouse_down(self, x=-1, y=-1, name=None, key="left"):
+        return self.interaction.mouse_down(x, y, name=name, key=key)
+
+    def mouse_up(self, key="left"):
+        return self.interaction.mouse_up(key=key)
+
+    def send_key_down(self, key, activate=True):
+        return self.interaction.send_key_down(key, activate=activate)
+
+    def send_key_up(self, key):
+        return self.interaction.send_key_up(key)
+
+
+class DiagnosticsTask(TaskDiagnosticsMixin, _RawLedgerTask):
+    pass
+
+
+class TestCursorSyncDiagnosticsLedger(CursorSyncTestBase):
+    """诊断混入只登记后端确认持有的输入，所有权丢失后不再误报已释放。"""
+
+    def setUp(self):
+        super().setUp()
+        self.task = DiagnosticsTask(self.interaction)
+        recorder = patch("src.task_diagnostics.record_diagnostic")
+        recorder.start()
+        self.addCleanup(recorder.stop)
+
+    def test_hidden_window_rejects_input_and_leaves_no_ledger_entry(self):
+        self.window_shown = False
+        self.assertFalse(self.task.mouse_down(key="left"))
+        self.assertFalse(self.task.send_key_down("w"))
+        self.assertEqual(held_controls(self.task.executor), frozenset())
+
+    def test_background_hold_is_tracked_until_the_backend_confirms_release(self):
+        self.assertTrue(self.task.mouse_down(key="left"))
+        self.assertTrue(self.task.send_key_down("w"))
+        self.assertEqual(
+            held_controls(self.task.executor),
+            frozenset({("mouse", "left"), ("key", "w")}),
+        )
+        self.assertTrue(self.task.mouse_up(key="left"))
+        self.assertTrue(self.task.send_key_up("w"))
+        self.assertEqual(held_controls(self.task.executor), frozenset())
+        # 重复抬起不会凭空生成新的账本条目。
+        self.assertFalse(self.task.mouse_up(key="left"))
+        self.assertEqual(held_controls(self.task.executor), frozenset())
+
+    def test_unpaired_mouse_up_does_not_post_or_track(self):
+        self.assertFalse(self.task.mouse_up(key="left"))
+        self.assertEqual(self.messages_of(win32con.WM_LBUTTONUP), [])
+        self.assertEqual(held_controls(self.task.executor), frozenset())
+
+    def test_mouse_down_that_fails_after_press_is_not_left_in_ledger(self):
+        self.foreground_hwnd = GAME_HWND
+        original = self.interaction._note_pressed
+
+        def note_then_fail(*args, **kwargs):
+            original(*args, **kwargs)
+            raise RuntimeError("injected bookkeeping failure")
+
+        with patch.object(self.interaction, "_note_pressed", side_effect=note_then_fail):
+            with self.assertLogs(cursor_sync.logger.logger, level="WARNING"):
+                self.assertFalse(self.task.mouse_down(key="left"))
+        self.assertEqual(self.real_buttons, [(True, "left"), (False, "left")])
+        self.assertEqual(self.cursor, [(10, 10)])
+        self.assertEqual(held_controls(self.task.executor), frozenset())
+        self.assertEqual(self.interaction.input_ownership().mouse, frozenset())
+
+    def test_failed_real_release_keeps_ownership_and_ledger_for_a_later_retry(self):
+        self.foreground_hwnd = GAME_HWND
+        self.assertTrue(self.task.mouse_down(key="left"))
+        self.assertEqual(held_controls(self.task.executor), frozenset({("mouse", "left")}))
+        original = cursor_sync._real_button
+
+        def refuse_release(down, key):
+            if down:
+                original(down, key)
+                return
+            self.real_buttons.append((False, key))
+            raise OSError("release unavailable")
+
+        with self.assertLogs(cursor_sync.logger.logger, level="WARNING") as logs, \
+                patch.object(cursor_sync, "_real_button", side_effect=refuse_release):
+            self.assertEqual(release_held_inputs(self.task.executor), 0)
+        self.assertTrue(any("release unavailable" in line for line in logs.output))
+        # 后端仍报告持有该键：账本不能丢掉它，否则后续没人再重试抬起。
+        self.assertEqual(held_controls(self.task.executor), frozenset({("mouse", "left")}))
+        self.assertTrue(self.interaction.input_ownership().owns_mouse("left"))
+        # 后端恢复后，下一次统一清理成功抬起并清空两边的记录。
+        self.assertEqual(release_held_inputs(self.task.executor), 1)
+        self.assertEqual(held_controls(self.task.executor), frozenset())
+        self.assertEqual(self.interaction.input_ownership().mouse, frozenset())
+        self.assertEqual(self.real_buttons, [(True, "left"), (False, "left"), (False, "left")])
 
 
 if __name__ == "__main__":
