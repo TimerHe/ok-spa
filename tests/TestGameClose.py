@@ -152,6 +152,18 @@ class Harness:
         )
 
 
+def scripted_probe(states, default="alive"):
+    """Return ``(probe, calls)``: yields the given states in order, then default."""
+    remaining = list(states)
+    calls = []
+
+    def probe(lease):
+        calls.append(lease)
+        return remaining.pop(0) if remaining else default
+
+    return probe, calls
+
+
 class TestPromptRecognition(unittest.TestCase):
     def test_exit_dialog_with_one_confirm_button_is_recognized(self):
         button = recognize_prompt(exit_dialog())
@@ -280,17 +292,25 @@ class TestPreflight(unittest.TestCase):
         self.assertEqual(h.close_calls, [])
         self.assertEqual(h.terminated, [])
 
-    def test_unknown_identity_or_exited_before_start_skips(self):
+    def test_unknown_identity_before_start_skips(self):
         h = Harness()
         h.probe_state = "unknown"
-        self.assertEqual(h.run()["outcome"], "skipped_unverified_identity")
-        h = Harness()
-        h.probe_state = "exited"
         block = h.run()
+        self.assertEqual(block["outcome"], "skipped_unverified_identity")
+        self.assertFalse(block["verified_exit"])
+        self.assertEqual(h.close_calls, [])
+
+    def test_exited_before_start_needs_two_probes_and_a_settle_to_verify(self):
+        h = Harness()
+        probe, calls = scripted_probe(["exited", "exited"])
+        block = h.run(probe=probe)
         self.assertEqual(block["outcome"], "skipped_already_exited")
         self.assertTrue(block["verified_exit"])
         self.assertFalse(block["attempted"])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(h.clock.sleeps, [SETTLE_S])
         self.assertEqual(h.close_calls, [])
+        self.assertEqual(h.terminated, [])
 
     def test_no_window_skips(self):
         h = Harness()
@@ -355,6 +375,137 @@ class TestPreflight(unittest.TestCase):
         self.assertTrue(block["verified_exit"])
         self.assertEqual(h.close_calls, [])
         self.assertEqual(h.clock.sleeps, [SETTLE_S])
+
+    def test_single_exited_probe_then_alive_continues_without_verification(self):
+        h = Harness()
+        probe, calls = scripted_probe(["exited", "alive"])
+        block = h.run(probe=probe)
+        self.assertEqual(block["outcome"], "graceful_unverified")
+        self.assertTrue(block["attempted"])
+        self.assertFalse(block["verified_exit"])
+        self.assertEqual(block["actions"], ["wm_close"])
+        self.assertEqual(h.close_calls, [(HWND, WM_CLOSE)])
+        self.assertEqual(h.terminated, [])
+        self.assertGreaterEqual(len(calls), 3)
+
+    def test_single_exited_probe_then_alive_still_closes_through_normal_flow(self):
+        h = Harness()
+        probe, calls = scripted_probe(["exited", "alive", "alive", "exited", "exited"])
+        block = h.run(probe=probe)
+        self.assertEqual(block["outcome"], "closed_gracefully")
+        self.assertTrue(block["attempted"])
+        self.assertTrue(block["verified_exit"])
+        self.assertEqual(block["actions"], ["wm_close"])
+        self.assertEqual(h.close_calls, [(HWND, WM_CLOSE)])
+        self.assertEqual(len(calls), 5)
+        self.assertEqual(h.clock.sleeps, [SETTLE_S, SETTLE_S])
+
+    def test_exited_then_unknown_or_none_stays_unverified(self):
+        for second in ("unknown", None):
+            with self.subTest(second=second):
+                h = Harness()
+                probe, calls = scripted_probe(["exited", second])
+                block = h.run(probe=probe)
+                self.assertEqual(block["outcome"], "skipped_unverified_identity")
+                self.assertFalse(block["verified_exit"])
+                self.assertEqual(block["reason"], "probe_unknown")
+                self.assertFalse(block["attempted"])
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(h.clock.sleeps, [SETTLE_S])
+                self.assertEqual(h.close_calls, [])
+                self.assertEqual(h.terminated, [])
+
+    def test_stop_requested_right_after_exited_probe_aborts_unverified(self):
+        h = Harness()
+
+        def probe(lease):
+            h.stopped = True
+            return "exited"
+
+        block = h.run(probe=probe)
+        self.assertEqual(block["outcome"], "aborted_stop_requested")
+        self.assertFalse(block["verified_exit"])
+        self.assertFalse(block["attempted"])
+        self.assertEqual(h.clock.sleeps, [])
+        self.assertEqual(h.close_calls, [])
+
+    def test_lease_change_right_after_exited_probe_aborts_unverified(self):
+        h = Harness()
+
+        def probe(lease):
+            h.lease = OTHER_LEASE
+            return "exited"
+
+        block = h.run(probe=probe)
+        self.assertEqual(block["outcome"], "aborted_lease_changed")
+        self.assertFalse(block["verified_exit"])
+        self.assertFalse(block["attempted"])
+        self.assertEqual(h.clock.sleeps, [])
+        self.assertEqual(h.close_calls, [])
+
+    def test_stop_requested_during_settle_aborts_before_second_probe(self):
+        h = Harness()
+        probe, calls = scripted_probe(["exited", "exited"])
+        settle_sleep = h.clock.sleep
+
+        def sleep(seconds):
+            settle_sleep(seconds)
+            h.stopped = True
+
+        h.clock.sleep = sleep
+        block = h.run(probe=probe)
+        self.assertEqual(block["outcome"], "aborted_stop_requested")
+        self.assertFalse(block["verified_exit"])
+        self.assertFalse(block["attempted"])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(h.clock.sleeps, [SETTLE_S])
+        self.assertEqual(h.close_calls, [])
+
+    def test_lease_change_during_settle_aborts_before_second_probe(self):
+        h = Harness()
+        probe, calls = scripted_probe(["exited", "exited"])
+        settle_sleep = h.clock.sleep
+
+        def sleep(seconds):
+            settle_sleep(seconds)
+            h.lease = OTHER_LEASE
+
+        h.clock.sleep = sleep
+        block = h.run(probe=probe)
+        self.assertEqual(block["outcome"], "aborted_lease_changed")
+        self.assertFalse(block["verified_exit"])
+        self.assertFalse(block["attempted"])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(h.clock.sleeps, [SETTLE_S])
+        self.assertEqual(h.close_calls, [])
+
+    def test_stop_requested_during_settle_after_preclose_exit_aborts(self):
+        h = Harness()
+        probe, calls = scripted_probe(["alive", "exited", "exited"])
+        settle_sleep = h.clock.sleep
+
+        def sleep(seconds):
+            settle_sleep(seconds)
+            h.stopped = True
+
+        h.clock.sleep = sleep
+        block = h.run(probe=probe)
+        self.assertEqual(block["outcome"], "aborted_stop_requested")
+        self.assertFalse(block["verified_exit"])
+        self.assertFalse(block["attempted"])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(h.clock.sleeps, [SETTLE_S])
+        self.assertEqual(h.close_calls, [])
+
+    def test_exited_after_window_lookup_then_alive_still_sends_close(self):
+        h = Harness()
+        probe, calls = scripted_probe(["alive", "exited", "alive"])
+        block = h.run(probe=probe)
+        self.assertEqual(block["outcome"], "graceful_unverified")
+        self.assertTrue(block["attempted"])
+        self.assertFalse(block["verified_exit"])
+        self.assertEqual(h.close_calls, [(HWND, WM_CLOSE)])
+        self.assertGreaterEqual(len(calls), 4)
 
 
 class TestGracefulPath(unittest.TestCase):

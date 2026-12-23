@@ -332,9 +332,37 @@ def close_game_after_daily(
     if lease is None:
         return block("skipped_not_owned", reason="not_owned")
     pid = int(lease.pid)
+
+    def confirm_exited_after_settle():
+        """Turn one "exited" observation into a verified result or a state.
+
+        A single probe never proves the process is gone: stop requests and the
+        lease are checked again, one settle interval passes, and only a second
+        independent "exited" probe reports ``skipped_already_exited`` as
+        verified.  ``alive`` means the process was only just exiting; the
+        normal flow continues.  Anything else stays unverified.
+        """
+        if task_stopped(task):
+            return block("aborted_stop_requested", pid=pid, reason="stop_requested"), None
+        if lease_provider() != lease:
+            return block("aborted_lease_changed", pid=pid, reason="lease_changed"), None
+        sleep(settle)
+        if task_stopped(task):
+            return block("aborted_stop_requested", pid=pid, reason="stop_requested"), None
+        if lease_provider() != lease:
+            return block("aborted_lease_changed", pid=pid, reason="lease_changed"), None
+        second = probe(lease)
+        if second == "exited":
+            return block("skipped_already_exited", pid=pid, verified_exit=True, reason="already_exited"), None
+        if second == "alive":
+            return None, "alive"
+        return block("skipped_unverified_identity", pid=pid, reason="probe_unknown"), None
+
     state = probe(lease)
     if state == "exited":
-        return block("skipped_already_exited", pid=pid, verified_exit=True, reason="already_exited")
+        finished, state = confirm_exited_after_settle()
+        if finished is not None:
+            return finished
     if state != "alive":
         return block("skipped_unverified_identity", pid=pid, reason="probe_unknown")
     try:
@@ -351,10 +379,9 @@ def close_game_after_daily(
         return block("aborted_lease_changed", pid=pid, reason="lease_changed")
     state = probe(lease)
     if state == "exited":
-        sleep(settle)
-        if probe(lease) == "exited":
-            return block("skipped_already_exited", pid=pid, verified_exit=True, reason="already_exited")
-        state = "unknown"
+        finished, state = confirm_exited_after_settle()
+        if finished is not None:
+            return finished
     if state != "alive":
         return block("skipped_unverified_identity", pid=pid, reason="probe_unknown")
     if task_stopped(task):
