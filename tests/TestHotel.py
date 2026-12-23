@@ -3681,6 +3681,35 @@ class TestHotelEngine(unittest.TestCase):
         action = engine._next_action(view, view.frame)
         self.assertEqual((action.kind, action.key), ("press", "f"))
 
+    def test_event_door_commits_approach_before_label_drops(self):
+        event = OcrWord("随机事件", x=1000, y=300, width=120, height=30)
+        first = room_view(1, 3, "I", prompt=True, doors=())
+        first.locs[vision.DOOR_SEARCH] = (event,)
+        second = room_view(1, 3, "I", prompt=True, doors=())
+        session, engine = self._room_engine(lambda frame: first)
+        with patch.object(hotel_engine, "turn_view", side_effect=self.fake_turn):
+            action = engine._next_action(first, first.frame)
+        self.assertIn("right", action.key)
+        self.assertTrue(engine._approach_event)
+        # The approach is committed as soon as the event door is selected.
+        self.assertEqual(engine._approach_started_at, 0.0)
+        self.assertEqual(engine._approach_room, (1, 3))
+        # Even if the "随机事件" text disappears before the first W hold, the
+        # engine must keep approaching that door (blind W) instead of sweeping.
+        action = engine._next_action(second, second.frame)
+        self.assertEqual((action.kind, action.key), ("walk", "w"))
+        self.assertIn("随机事件门", action.label)
+
+    def test_grapple_prompt_tolerates_keycap_ocr_variants(self):
+        for variant in ("f", "F ", " f", "Ｆ"):
+            with self.subTest(variant=variant):
+                hook = self._grapple_room()
+                hook.texts[vision.INTERACTION_KEY] = variant
+                session, engine = self._room_engine(lambda frame: hook)
+                action = engine._next_action(hook, hook.frame)
+                self.assertIsNotNone(action)
+                self.assertEqual((action.kind, action.key), ("press", "f"))
+
     def test_walk_releases_w_when_grapple_prompt_appears(self):
         session = FakeSession()
         counter = {"n": 0}

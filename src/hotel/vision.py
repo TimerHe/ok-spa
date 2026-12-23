@@ -667,7 +667,9 @@ def grapple_prompt(view: FrameView) -> HotelAction | None:
     label so a stray word never sends an F press.
     """
     interaction = _clean(view.text(INTERACTION, scale=view.text_scale))
-    key = view.text(INTERACTION_KEY, scale=view.text_scale)
+    # OCR often drops a trailing space or returns a lowercase keycap ("f ");
+    # normalise it so the interaction-bar prompt is not missed.
+    key = _clean(view.text(INTERACTION_KEY, scale=view.text_scale)).upper()
     if key == "F" and any(name in interaction for name in _HOOK_NAMES):
         return HotelAction("press", "使用钩索", key="f")
     for box in (DOOR_SEARCH, DOOR_SEARCH_NARROW):

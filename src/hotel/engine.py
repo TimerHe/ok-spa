@@ -1401,6 +1401,12 @@ class HotelEngine:
                 self._approach_supply = False
                 self._approach_event = True
                 self._shop_scan_started_at = None
+                # Commit the approach immediately, like the supply fallback:
+                # if the door label drops out while turning before the first
+                # W hold, the event-door approach (and its blind-walk
+                # fallback) must still run instead of falling back to a sweep.
+                self._approach_started_at = now
+                self._approach_room = room
             elif battle_target is not None:
                 target = battle_target
                 self._approach_supply = False
