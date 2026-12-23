@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from ok import Logger
+from ok.util.config import read_json_file
 
 from src.claim_budget import ClaimBudget, valid_limit
 from src.activity_nav import NavigationError, ensure_ready
@@ -14,6 +15,15 @@ from src.tasks.foreground import ForegroundGuard
 from src.task_control import is_task_cancel
 
 logger = Logger.get_logger(__name__)
+
+_CARD_CONFIG_VERSION = "_cardgame_config_version"
+_CARD_LEGACY_DEFAULTS = {"Claim Rewards": False, "Reward Claim Limit": 0}
+_CARD_LEGACY_NOTICE = (
+    "Card Game update: your existing reward settings were kept unchanged. "
+    "New installs enable automatic claiming: each claim costs 5 travel passes, "
+    "up to 99 claims per run. To adopt the new default, enable Claim Rewards "
+    "and set a positive Reward Claim Limit."
+)
 
 
 class AutoCardGameTask(ForegroundGuard, MyBaseTask):
@@ -29,29 +39,32 @@ class AutoCardGameTask(ForegroundGuard, MyBaseTask):
             "Automatically plays the Redvine card campaign: recognises your own hand, "
             "chooses plays and discards, shops, retries losses and advances characters "
             "and difficulties until all are cleared. Foreground only; Simplified Chinese "
-            "UI with a 16:9 game client. Reward claims cost 5 travel passes each and "
-            "are opt-in. Stamina or travel-pass refill/supplement prompts are always "
+            "UI with a 16:9 game client. Automatic claiming is enabled by default; each "
+            "claim costs 5 travel passes. Stamina or travel-pass refill/supplement prompts are always "
             "cancelled and stop the task; never selects End of Redvine."
         )
         self.default_config.update({
-            "Reward Claim Limit": 0,
-            "Claim Rewards": False,
+            "Reward Claim Limit": 99,
+            "Claim Rewards": True,
+            _CARD_CONFIG_VERSION: 1,
+            "_first_run_alert": "",
             "Use E_s Strategy": False,
             "Allow Selling Knowers": False,
             "Kurati Flush Strategy": False,
             "Stop After One Character": False,
         })
         self.config_description.update({
-            "Reward Claim Limit": "Maximum claims per run (0–99). Zero disables claims. Review uncertain claims in task settings.",
+            "Reward Claim Limit": "Maximum confirmed claims per run (0–99). Zero disables claims; the default is 99. Every claim costs 5 travel passes and uncertain claims remain pending for review.",
             "Claim Rewards": (
                 "After a win, click 结算 → 继续 → 领取奖励 instead of 跳过. Each claim costs "
-                "5 travel passes; disabled by default, so rewards are skipped and no travel "
-                "passes are spent. Any stamina or travel-pass refill/supplement prompt, or "
-                "purchase prompt, is always cancelled."
+                "5 travel passes. Enabled by default with a 99-claim limit. If stamina is "
+                "known to be below 5 or cannot be verified, no claim is made. Any stamina "
+                "or travel-pass refill/supplement prompt, or purchase prompt, is always cancelled."
             ),
             "Use E_s Strategy": (
                 "Opt in to the upstream E_s turn planner: paired rollouts over the full hand, "
-                "higher shopping targets and optional knower selling. Disabled by default."
+                "higher shopping targets and optional knower selling. Off by default. Its shop "
+                "rules apply only on rounds 1–13 of the 14-round model; round 14 uses classic shop rules."
             ),
             "Allow Selling Knowers": (
                 "Only with Use E_s Strategy: let the shop sell a verified, non-core, non-fated "
@@ -87,6 +100,30 @@ class AutoCardGameTask(ForegroundGuard, MyBaseTask):
                 "Stop After One Character": "Stop After One Character must be true or false.",
             }[key]
         return None
+
+    def load_config(self):
+        """Keep saved pre-1.0.21 settings; new installs get the Silver GUI defaults.
+
+        Config() normally fills a missing key from the new default. For an old
+        file that would silently turn claiming on (or raise its limit), so the
+        legacy defaults are restored before the file is first saved.
+        """
+        from ok import BaseTask
+
+        raw = read_json_file(f"configs/{self.__class__.__name__}.json")
+        legacy = isinstance(raw, dict) and raw.get(_CARD_CONFIG_VERSION) != 1
+        BaseTask.load_config(self)
+        if not legacy:
+            return
+        for key, old_default in _CARD_LEGACY_DEFAULTS.items():
+            value = raw.get(key, old_default)
+            valid_type = type(value) is type(old_default)
+            valid = (valid_limit(value) if key == "Reward Claim Limit" else valid_type)
+            if not valid_type or not valid:
+                value = old_default
+            if self.config.get(key) != value:
+                self.config[key] = value
+        self.first_run_alert = _CARD_LEGACY_NOTICE
 
     def run(self):
         limit = self.config.get("Reward Claim Limit", 0)
