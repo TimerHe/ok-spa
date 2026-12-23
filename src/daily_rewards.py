@@ -24,6 +24,11 @@ from dataclasses import dataclass, field
 import time
 
 from src import keybindings
+from src.click_timing import (
+    CLICK_AFTER_SLEEP as REWARD_CLICK_AFTER_SLEEP,
+    CLICK_HOLD_SECONDS as REWARD_CLICK_HOLD_SECONDS,
+    CLICK_HOVER_SECONDS as REWARD_CLICK_HOVER_SECONDS,
+)
 from src.daily_rewards_reader import (HEIGHT, PASS, WIDTH, RewardsReader,
                                       gray, normalize_frame)
 from src.estate import HOME
@@ -75,9 +80,9 @@ class TaskRewardsSession:
     # a heavy page (Stage Plan card strip) such a short press can fall between
     # two frames and be lost.  Hover, hold and post-click waits are all kept
     # comfortably above one slow frame.
-    CLICK_HOVER_SECONDS = 0.08
-    CLICK_HOLD_SECONDS = 0.10
-    CLICK_AFTER_SLEEP = 0.35
+    CLICK_HOVER_SECONDS = REWARD_CLICK_HOVER_SECONDS
+    CLICK_HOLD_SECONDS = REWARD_CLICK_HOLD_SECONDS
+    CLICK_AFTER_SLEEP = REWARD_CLICK_AFTER_SLEEP
 
     def __init__(self, task):
         self.task = task

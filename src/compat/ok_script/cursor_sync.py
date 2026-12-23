@@ -146,9 +146,9 @@ def _real_wheel(scroll_amount):
 def _point_hits_window(root_hwnd, screen_x, screen_y):
     """目标屏幕点当前是否真的落在游戏窗口上（只读探针，测试可替换）。"""
     try:
-        from src.compat.ok_script import window_probe
+        from src.compat.ok_script.window_probe import point_hits_window
 
-        return bool(window_probe.point_hits_window(root_hwnd, screen_x, screen_y))
+        return bool(point_hits_window(root_hwnd, screen_x, screen_y))
     except Exception:
         return False
 

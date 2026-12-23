@@ -20,8 +20,7 @@ from __future__ import annotations
 import numpy as np
 from PIL import Image
 
-from ok.util.config import ConfigOption
-
+from src.config_options import MASK_ENABLED_KEY, privacy_mask_option
 from src.frame_geometry import (
     ASPECT_RATIO,
     ASPECT_TOLERANCE,
@@ -33,8 +32,6 @@ from src.frame_geometry import (
 )
 from src.screenshot_diagnostic import mask_private, parse_region
 
-MASK_ENABLED_KEY = 'Mask Private Info in Screenshots'
-
 # A dark band along an outer edge can shift the UID box.  Two pixels is below
 # the width of the blackout box's own margin on a normal 1080p frame, so only
 # a solid band at least that deep (and scaled up for larger frames) is treated
@@ -43,27 +40,6 @@ _DARK_BAND_MAX_VALUE = 24
 _DARK_BAND_MIN_PIXELS = 2
 _DARK_BAND_HEIGHT_FRACTION = 0.002
 _PLACEHOLDER_VALUE = 24
-
-privacy_mask_option = ConfigOption(
-    'Screenshot Privacy',
-    {
-        MASK_ENABLED_KEY: True,
-    },
-    config_type={
-        MASK_ENABLED_KEY: {},
-    },
-    config_description={
-        MASK_ENABLED_KEY: (
-            'When enabled, the UID in auto-saved, click, manual, and MCP screenshots '
-            'and in images sent by notifications is covered with solid black. Game '
-            'recognition still uses the original image. Only a confirmed 16:9 view '
-            'without dark edge bands uses the fixed UID box; other layouts are '
-            'replaced with a blank placeholder so a shifted UID cannot leak. Template '
-            'captures, logs, and reports are not masked; do not share unmasked '
-            'template-capture images.'
-        ),
-    },
-)
 
 # Defaults used only when the saved settings are unavailable/corrupt: keep the
 # mask on so a configuration error does not silently publish private pixels.

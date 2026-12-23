@@ -3,8 +3,8 @@ import unittest
 import numpy as np
 from ok import Box
 
-from src.estate_reader import (button_point, client, milestone_layout_unknown,
-                               numbers)
+from src.estate_reader import (EstateReader, button_point, client,
+                               milestone_layout_unknown, numbers)
 
 
 def box(x, y, name, width=40, height=20):
@@ -38,6 +38,23 @@ class TestEstateReaderHelpers(unittest.TestCase):
         self.assertTrue(milestone_layout_unknown([box(30, 250, "里程碑")]))
         self.assertFalse(milestone_layout_unknown([box(30, 250, "里程碑"), box(90, 380, "可获得奖励")]))
         self.assertFalse(milestone_layout_unknown([box(30, 250, "里程碑"), box(90, 300, "某一行")]))
+
+
+class TestEstateReaderRead(unittest.TestCase):
+    def test_read_keeps_geometry_after_client_normalization(self):
+        class Task:
+            def next_frame(self):
+                return np.zeros((720, 1280, 3), dtype=np.uint8)
+
+            def ocr(self, **kwargs):
+                return []
+
+        reader = EstateReader(Task())
+
+        reader.read()
+
+        self.assertEqual(reader.last_geometry.client_size, (1280, 720))
+        self.assertEqual(reader.last_geometry.content_rect, (0, 0, 1280, 720))
 
 
 if __name__ == "__main__":

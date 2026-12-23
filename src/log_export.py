@@ -49,6 +49,7 @@ from src.compat.ok_script.executor_contract import (
     EXPECTED_OK_SCRIPT_VERSION,
     installed_ok_script_version,
 )
+from src.error_artifacts import ERROR_SCREENSHOT_SUBDIR
 
 logger = Logger.get_logger(__name__)
 
@@ -81,7 +82,6 @@ _SKIPPED_LOG_DIRS = {
 }
 MANIFEST_NAME = 'export_info.txt'
 
-ERROR_SCREENSHOT_SUBDIR = 'error'
 ERROR_SCREENSHOT_LIMIT = 8
 # Share of the size limit that error screenshots may use before logs and
 # ordinary screenshots get their turn.

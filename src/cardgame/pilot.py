@@ -6,7 +6,7 @@ import re
 try:  # imported as ``src.cardgame.pilot``
     from . import es_play, planner
     from .errors import CardGameExit
-    from .runner import (
+    from .shared import (
         DISC_BTN,
         ME_BOX,
         OPP_BOX,
@@ -22,6 +22,7 @@ try:  # imported as ``src.cardgame.pilot``
         _UNSURE_POLL,
         _UNSURE_READS,
         _campaign_page,
+        _table_victory_reward,
         _text,
         check_action,
         confident,
@@ -30,7 +31,7 @@ try:  # imported as ``src.cardgame.pilot``
 except ImportError:  # pragma: no cover - direct script-style import
     import planner  # type: ignore
     from errors import CardGameExit  # type: ignore
-    from runner import (  # type: ignore
+    from shared import (  # type: ignore
         DISC_BTN,
         ME_BOX,
         OPP_BOX,
@@ -46,6 +47,7 @@ except ImportError:  # pragma: no cover - direct script-style import
         _UNSURE_POLL,
         _UNSURE_READS,
         _campaign_page,
+        _table_victory_reward,
         _text,
         check_action,
         confident,
@@ -329,7 +331,7 @@ class CardGamePilot:
                 if match:
                     st["banner"] = match[1]
                 r._table_click(960, 300, ("回合开始",), 0.9)
-            elif "剩余出牌次数" in t or ("胜利奖励" in t and "秘密线索" in t):
+            elif _table_victory_reward(t):
                 if st.get("cur_round") != st.get("rewarded_round"):
                     for knower in st.get("knowers", []):
                         if knower.get("name") == "苦修" and st.get("disc", 0) >= 3:

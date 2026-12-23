@@ -22,9 +22,15 @@ from dataclasses import dataclass
 
 from ok import Logger
 from ok.core.events import communicate
-from ok.core.icons import Icon
-from ok.util.config import ConfigOption
 
+from src.config_options import (
+    AUTO_START_KEY,
+    GAME_PATH_KEY,
+    GAME_WINDOW_RESOLUTION_KEY,
+    GAME_WINDOW_RESOLUTION_OPTIONS,
+    KEEP_GAME_WINDOW_RESOLUTION,
+    game_launch_option,
+)
 from src.mcp_context import is_mcp_execution
 
 logger = Logger.get_logger(__name__)
@@ -97,40 +103,6 @@ GAME_WINDOW_RESIZE_APPLY_ATTEMPTS = 3
 # (then restore it) instead of giving up or starting a duplicate process.
 _RUNNING_GAME_RESTORE_GRACE = 20.0
 _RUNNING_GAME_RESTORE_POLL = 0.25
-
-GAME_PATH_KEY = 'Game Path'
-AUTO_START_KEY = 'Auto Start When Game Window Is Ready'
-GAME_WINDOW_RESOLUTION_KEY = 'Child Session Game Resolution'
-KEEP_GAME_WINDOW_RESOLUTION = 'Keep Game Resolution'
-# 16:9 choices only: recognition is calibrated for 16:9 game frames.
-GAME_WINDOW_RESOLUTION_OPTIONS = (
-    KEEP_GAME_WINDOW_RESOLUTION,
-    '1280x720',
-    '1600x900',
-    '1920x1080',
-    '2560x1440',
-)
-game_launch_option = ConfigOption(
-    'Game Launch',
-    {GAME_PATH_KEY: '', AUTO_START_KEY: True, GAME_WINDOW_RESOLUTION_KEY: KEEP_GAME_WINDOW_RESOLUTION},
-    config_type={
-        GAME_PATH_KEY: {'type': 'line_edit', 'minimum_width': 480, 'maximum_width': 800},
-        GAME_WINDOW_RESOLUTION_KEY: {
-            'type': 'drop_down',
-            'options': list(GAME_WINDOW_RESOLUTION_OPTIONS),
-        },
-    },
-    config_description={
-        GAME_PATH_KEY: '《白银之城》官方启动器 Launcher.exe、其安装目录或游戏目录的完整路径；留空自动查找。',
-        AUTO_START_KEY: '检测到游戏窗口可用（未最小化、未移出屏幕）时自动启动右上角的 ok-spa 总开关；关闭后只手动启动。',
-        GAME_WINDOW_RESOLUTION_KEY: (
-            '在子会话里通过官方启动器启动游戏后，是否把游戏窗口的客户区调整为指定分辨率。'
-            '默认「保持游戏自身分辨率」，不调整窗口；选择具体分辨率后只调整本次运行时的窗口大小，'
-            '不修改游戏自己的显示设置，也不影响主会话。'
-        ),
-    },
-    icon=Icon.GAME,
-)
 
 _LAUNCHER_PATH_NOT_FOUND = (
     '无法启动《白银之城》：没有找到官方启动器 Launcher.exe。'

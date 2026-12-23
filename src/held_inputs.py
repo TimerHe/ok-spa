@@ -6,7 +6,7 @@ import weakref
 
 from ok import Logger
 
-from src.compat.ok_script import force_release_input
+from src.compat.ok_script.forced_release import force_release_input
 
 logger = Logger.get_logger(__name__)
 

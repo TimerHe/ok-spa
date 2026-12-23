@@ -8,7 +8,7 @@ path as the run-bar switch when the window becomes available (again).
 from ok import Logger
 
 from src.event_log import record_event
-from src.quick_launch import AUTO_START_KEY, game_launch_option
+from src.config_options import AUTO_START_KEY, game_launch_option
 
 logger = Logger.get_logger(__name__)
 

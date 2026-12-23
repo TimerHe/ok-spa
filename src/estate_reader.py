@@ -18,6 +18,7 @@ from src.frame_geometry import (
     REF_HEIGHT,
     REF_WIDTH,
     client_area,
+    geometry_of,
     resize_reference,
 )
 

@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 from ok.ui.qt.kit import Button, Card, Label
 from src.pending_charges import (PendingChargeError, PendingChargeLedger,
                                  default_ledger)
-from src.ui_polish import _confirm_dialog
+from src.ui_dialogs import confirm_dialog as _confirm_dialog
 from src.ui_text import tr as _tr
 
 _KIND_LABELS = {

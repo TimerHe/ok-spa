@@ -2,8 +2,7 @@
 
 import os
 
-from src.quick_launch import game_launch_option
-from src.screenshot_privacy import privacy_mask_option
+from src.config_options import game_launch_option, privacy_mask_option
 from src.compat.ok_script.cursor_sync import CursorSyncBackground
 
 

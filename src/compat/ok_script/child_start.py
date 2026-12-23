@@ -47,7 +47,7 @@ def _start_child_session_with_launcher(coordinator, original, controller,
     """Connect the child session agent, start the game officially, then run ok-script's start."""
     from ok import og
     from ok.core.events import communicate
-    from src.child_session_launch import _get_logger
+    from src.child_session_log import _get_logger
     from src.mcp_context import is_mcp_execution
 
     log = _get_logger()

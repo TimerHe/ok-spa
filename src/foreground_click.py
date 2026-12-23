@@ -20,12 +20,12 @@ from __future__ import annotations
 
 import time
 
-from src.compat.ok_script import window_probe
+import src.compat.ok_script.window_probe as window_probe
 from src.compat.ok_script.interactions import (
     is_cursor_sync_interaction,
     is_foreground_interaction,
 )
-from src.daily_rewards import TaskRewardsSession
+from src.click_timing import CLICK_AFTER_SLEEP, CLICK_HOLD_SECONDS, CLICK_HOVER_SECONDS
 from src.frame_geometry import (
     ASPECT_RATIO,
     ASPECT_TOLERANCE,
@@ -132,13 +132,13 @@ def _click_background(task, interaction, hwnd, raw_x, raw_y):
         # The cursor-sync backend needs the posted WM_MOUSEMOVE hover before
         # the click; the same hover/hold/post-click waits as the foreground path.
         task.move(raw_x, raw_y)
-        time.sleep(TaskRewardsSession.CLICK_HOVER_SECONDS)
+        time.sleep(CLICK_HOVER_SECONDS)
         refuse_if_unsafe()
         task.click(
             raw_x,
             raw_y,
-            down_time=TaskRewardsSession.CLICK_HOLD_SECONDS,
-            after_sleep=TaskRewardsSession.CLICK_AFTER_SLEEP,
+            down_time=CLICK_HOLD_SECONDS,
+            after_sleep=CLICK_AFTER_SLEEP,
         )
         if getattr(interaction, "last_click_succeeded", None) is False:
             raise ForegroundClickError(
@@ -200,16 +200,17 @@ def click_training_point(task, point, raw_shape, geometry=None):
             if not window.bring_to_front() or not window.is_foreground():
                 raise ForegroundClickError("无法将游戏切到前台，未向历练界面发送真实点击")
         refuse_if_unsafe()
-        # Same hover / hold / post-click waits as TaskRewardsSession.click so
-        # heavy training pages do not lose the click between render frames.
+        # Same hover / hold / post-click waits as the reward claimer
+        # (src.click_timing) so heavy training pages do not lose the click
+        # between render frames.
         task.move(raw_x, raw_y)
-        time.sleep(TaskRewardsSession.CLICK_HOVER_SECONDS)
+        time.sleep(CLICK_HOVER_SECONDS)
         refuse_if_unsafe()
         task.click(
             raw_x,
             raw_y,
-            down_time=TaskRewardsSession.CLICK_HOLD_SECONDS,
-            after_sleep=TaskRewardsSession.CLICK_AFTER_SLEEP,
+            down_time=CLICK_HOLD_SECONDS,
+            after_sleep=CLICK_AFTER_SLEEP,
         )
     except ForegroundClickError:
         raise

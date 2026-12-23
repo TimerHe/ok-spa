@@ -1,4 +1,7 @@
-"""Run the project's local checks: unit tests, i18n consistency, strict docs build.
+"""Run the project's full local checks: unit tests, i18n consistency, strict docs build.
+
+This is the commit / pull-request gate. During iteration run only related tests
+with ``python run_tests.py <selector>`` (see run_tests.py --help).
 
 Usage:
     python tools/check.py [--skip-docs] [--skip-i18n]

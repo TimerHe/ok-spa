@@ -37,7 +37,7 @@ def _release_after_failed_click(interaction, name):
             # Pynput: release the very Button object the click pressed, via the
             # compat release adapter, which uses the same controller accessor
             # the framework's click uses but skips its focus gate.
-            from src.compat.ok_script import force_release_input
+            from src.compat.ok_script.forced_release import force_release_input
             force_release_input(interaction, "mouse", name)
     except Exception:
         logger.exception(f"failed to release the {name} button after a lock click error")

@@ -44,6 +44,23 @@
 - 日常任务：`src/daily_plan.py` 统一保存步骤/执行组元数据及中英文标题、说明，`src/training_options.py` 统一保存历练默认值、选项和范围；面板只负责渲染。自定义内联双语文案的语言选择集中在 `src/ui_text.py`。日常页每秒的定时刷新和任务事件刷新只写入实际变化的控件状态；历练设置重载时，只有分类对应的副本列表变化才清空并重建下拉框，避免空闲刷新导致闪烁或打断正在操作的下拉菜单。
 - 诊断日志：`src/diagnostic_log.py` 复用单个轮转文件 handler，并在目标变更、重置和进程退出时关闭；写入失败仍不影响任务执行。
 
+### 依赖分层与模块边界 {#dependency-layering}
+
+`src/` 的模块依赖按「叶子模块（只用标准库、第三方库或 ok-script，不导入 `src.*`）→ 领域识别、输入与流程 → 运行协调 → `src/compat/ok_script` 兼容组合根 → 任务与界面入口」的方向收敛。`tests/TestDependencyLayering.py` 用 `ast` 只读扫描整个 `src/` 并锁住两条规则：模块顶层 import 必须无环；函数内延迟 import 若成环，只能经过组合根 `src.compat.ok_script`（去掉该节点后全图无环）。守卫失败时列出参与环的模块集合，不导入任何 `src` 模块，也不依赖游戏或界面。拆分时如遇到下层模块只为几个常量或纯函数反向导入上层，应把这些共用定义下沉为叶子模块，并在原位置保留重导出（re-export），不要新增反向 import 或绕过守卫。
+
+当前由这条规则支撑的叶子模块：
+
+- `src/click_timing.py`：悬停、按住与点击后的等待时长；`src/foreground_click.py` 与 `src/daily_rewards.py` 共用，前台点击不再为三个常量导入日常奖励面板。
+- `src/config_options.py`：游戏启动、自动开始、窗口分辨率与截图隐私的配置项定义；`src/config.py`、`src/quick_launch.py`、`src/auto_start.py`、`src/screenshot_privacy.py` 只引用它，配置项定义不再和整个应用配置绑定。
+- `src/cardgame/shared.py`：红藤卡牌的按钮坐标、轮询/等待常量与纯 OCR 判断（`hand_size`、`confident`、`check_action`、`displayed_price` 等）；`src/cardgame/pilot.py`、`src/cardgame/shop.py` 直接依赖它，`src/cardgame/runner.py` 继续重导出原有名称，旧调用方与测试不受影响。
+- `src/child_session_log.py`：子会话启动器与兼容适配器共用的懒创建日志器；`src/compat/ok_script/child_start.py` 不再为一个日志函数导入会反向安装适配器的 `src/child_session_launch.py`。
+- `src/error_artifacts.py`：错误截图目录名等产物常量，由 `src/error_screenshots.py`、`src/log_export.py` 与 `src/task_failure_diagnostics.py` 共用，截图插件与诊断层不再互相导入。
+- `src/ui_dialogs.py`：模态确认对话框的唯一入口；`src/daily_tasks_page.py`、`src/pending_review_ui.py` 不再为一次确认导入整个窗口补丁层 `src/ui_polish.py`，`ui_polish` 保留同名重导出。
+
+输入释放与窗口探针也不再绕经门面：`src/held_inputs.py`、`src/coffee/adapter.py`、`src/combat_input.py` 直接从 `src/compat/ok_script/forced_release.py` 导入 `force_release_input`，`src/compat/ok_script/cursor_sync.py` 直接从 `src/compat/ok_script/window_probe.py` 导入命中测试；门面 `src/compat/ok_script/__init__.py` 仍对外的兼容导出不变。
+
+抽离后，包含函数内导入的全图只在兼容门面包围的 6 个模块（`src.compat.ok_script` 与其运行控制适配及 `src.focus_pause`、`src.run_controls`、`src.run_coordinator`、`src.run_state_notify`）中成环；去掉门面节点、以及只看模块顶层 import 时均无环。
+
 ## 本地运行
 
 ```powershell
@@ -83,6 +100,8 @@ ok-spa 启动时会于 ok-script 初始化前检查抓屏能力。在 Windows 10
 .\.venv\Scripts\python.exe .agents\skills\ok-script-i18n\scripts\task_i18n_helper.py check --i18n i18n
 .\.venv\Scripts\python.exe -m mkdocs build --strict
 ```
+
+迭代开发时不必每次跑全量：`run_tests.py` 带筛选参数只运行相关测试模块，例如 `run_tests.py HotelEngine`（测试文件名片段）、`run_tests.py tests/TestHotel.py`、`run_tests.py src/hotel/engine.py`（测试文件 import 或直接提到该模块的用例）或 `run_tests.py --changed`（按 git 改动映射）；加 `--list` 只打印会运行哪些文件。选择器没有匹配到任何测试时以退出码 2 报错。源码匹配不做传递闭包，改公共基础模块或跨模块重构时仍应跑全量；提交或开 PR 前运行上面的三项或 `tools/check.py`，CI 也始终跑全量。
 
 `tools/check.py` 会一起执行上述检查。GitHub Actions 的 `Tests` 工作流在相关路径的 push/PR 上执行同样的三项检查（带并发取消与 25 分钟超时），`Build` 工作流在打包前也会运行 i18n 与严格文档检查；发布校验 `tools/verify_release.py` 在 Windows 上还会读取全量包内原生启动器 `pyappify-launcher.exe` 的 UAC 清单，要求 `requireAdministrator` 且 `uiAccess=false`，只读解析资源、不执行 EXE。测试必须可以离线运行：
 

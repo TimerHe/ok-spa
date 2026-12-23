@@ -44,6 +44,23 @@ The project uses Python 3.12, ok-script 3 (`ok-script==3.0.31`), and a PySide6 d
 - Daily tasks: `src/daily_plan.py` is the single source for step/group metadata and Chinese/English titles and help, while `src/training_options.py` owns training defaults, options, and limits; panels only render them. Inline bilingual UI copy chooses its language through `src/ui_text.py`. The Daily Tasks page's once-per-second timer refresh and task-event refresh write only widget state that actually changed; when training settings reload, the dungeon combo is cleared and rebuilt only if the list for the selected category changed, avoiding idle-refresh flicker or interrupting an open dropdown.
 - Diagnostic log: `src/diagnostic_log.py` reuses one rotating file handler and closes it when the target changes, on reset, and at process exit. Write failures still never interrupt a task.
 
+### Dependency layering and module boundaries {#dependency-layering}
+
+Dependencies inside `src/` converge from leaf modules (standard library, third-party packages or ok-script only — no `src.*` imports), through recognition, input and flow modules, run coordination, and the `src/compat/ok_script` compatibility composition root, up to tasks and UI entry points. `tests/TestDependencyLayering.py` scans the whole `src/` tree read-only with `ast` and guards two rules: module-level imports must be acyclic, and a cycle closed through function-level (deferred) imports may only pass through the composition root `src.compat.ok_script` (removing that node must leave the graph acyclic). A failure lists the modules forming the cycle; the guard imports no `src` module and needs no game or UI. When a lower module would only need a few constants or pure functions from an upper module, move those shared definitions down into a leaf module and keep re-exports at the old location instead of adding a reverse import or bypassing the guard.
+
+Leaf modules that currently support this rule:
+
+- `src/click_timing.py`: hover, hold and post-click waits shared by `src/foreground_click.py` and `src/daily_rewards.py`; foreground clicking no longer imports the daily-rewards panel for three constants.
+- `src/config_options.py`: the config definitions for game launch, auto start, window resolution and screenshot privacy, referenced by `src/config.py`, `src/quick_launch.py`, `src/auto_start.py` and `src/screenshot_privacy.py`, so option definitions are no longer tied to the whole application config.
+- `src/cardgame/shared.py`: Redvine Card Game button centres, polling/wait constants and pure OCR predicates (`hand_size`, `confident`, `check_action`, `displayed_price`, and so on). `src/cardgame/pilot.py` and `src/cardgame/shop.py` depend on it directly, while `src/cardgame/runner.py` keeps re-exporting the old names so existing callers and tests are unaffected.
+- `src/child_session_log.py`: the lazily created logger shared by the child-session launcher and the compatibility adapters, so `src/compat/ok_script/child_start.py` no longer imports `src.child_session_launch.py` (which installs the adapter back) just to get a logger.
+- `src/error_artifacts.py`: artifact names such as the error-screenshot folder, shared by `src/error_screenshots.py`, `src/log_export.py` and `src/task_failure_diagnostics.py`, so the screenshot plugin and the diagnostics layer no longer import each other.
+- `src/ui_dialogs.py`: the single entry point for the modal confirmation dialog. `src/daily_tasks_page.py` and `src/pending_review_ui.py` no longer import the whole window-patching layer `src/ui_polish.py` for one confirmation; `ui_polish` keeps a same-named re-export.
+
+Input release and the window probe no longer hop through the facade either: `src/held_inputs.py`, `src/coffee/adapter.py` and `src/combat_input.py` import `force_release_input` directly from `src/compat/ok_script/forced_release.py`, and `src/compat/ok_script/cursor_sync.py` imports the hit test directly from `src/compat/ok_script/window_probe.py`. Public compatibility exports on the facade `src/compat/ok_script/__init__.py` are unchanged.
+
+After the extraction, the full graph including function-level imports only has cycles within the six modules around the compatibility facade (`src.compat.ok_script`, its run-control adapter, `src.focus_pause`, `src.run_controls`, `src.run_coordinator`, `src.run_state_notify`); removing the facade node, or looking at module-level imports alone, leaves the graph acyclic.
+
 ## Running locally
 
 ```powershell
@@ -83,6 +100,8 @@ At startup, before ok-script initializes, ok-spa checks screen-capture support. 
 .\.venv\Scripts\python.exe .agents\skills\ok-script-i18n\scripts\task_i18n_helper.py check --i18n i18n
 .\.venv\Scripts\python.exe -m mkdocs build --strict
 ```
+
+You do not need the whole suite during day-to-day iteration: pass selectors to `run_tests.py` to run only related test modules, for example `run_tests.py HotelEngine` (test file name fragment), `run_tests.py tests/TestHotel.py`, `run_tests.py src/hotel/engine.py` (tests that import or directly mention that module) or `run_tests.py --changed` (mapped from git changes); add `--list` to print the selection without running anything. A selector that matches no test exits with code 2. Source matching is not transitive, so shared infrastructure changes and cross-module refactors still need the full suite; before committing or opening a pull request run the three checks above or `tools/check.py`, and CI always runs everything.
 
 `tools/check.py` runs these checks together. The GitHub Actions `Tests` workflow runs the same three checks on pushes and pull requests touching relevant paths (with concurrency cancellation and a 25-minute timeout), and the `Build` workflow also runs the i18n and strict documentation checks before packaging. On Windows, the release verifier `tools/verify_release.py` also reads the UAC manifest of `pyappify-launcher.exe` inside the full package and requires `requireAdministrator` with `uiAccess=false`, parsing the resource read-only without executing the EXE. Tests must run offline:
 
