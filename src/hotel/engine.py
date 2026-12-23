@@ -117,11 +117,17 @@ FINAL_TARGET_SEARCH_TIMEOUT_SECONDS = 30.0
 TIER_OCR_GRACE_SECONDS = 10.0
 TURN_POLL_SECONDS = 0.08
 DOOR_GAIN_MIN = 0.03
-DOOR_GAIN_MAX = 0.8
+# High-DPI mice can rotate far more than 0.8 reference pixels per count.  The
+# old upper bound rejected that measurement, leaving the default first guess
+# in place forever and throwing the badge off-screen on every attempt.
+DOOR_GAIN_MAX = 100.0
 DOOR_GAIN_SMOOTHING = 0.5
 DOOR_TURN_SAMPLE_SECONDS = 6.0
 DOOR_TURN_SAMPLE_MIN_COUNTS = 100
 DOOR_TURN_SAMPLE_MIN_PIXELS = 6
+# Initial short probes intentionally move only a little at low sensitivity;
+# accumulate several of them until the displacement is large enough to read.
+DOOR_PROBE_MIN_PIXELS = 2.0
 
 
 @dataclass(frozen=True)
@@ -291,6 +297,10 @@ class HotelEngine:
     def _execute(self, action: HotelAction) -> HotelResult | None:
         """Perform a confirmed action.  Returns a result only when stopping."""
         kind = action.kind
+        if kind != "turn":
+            # Walking or interacting invalidates a pending camera-gain sample.
+            # It must only combine consecutive turns from one observed badge.
+            self._door_turn_sample = None
         if kind == "stop":
             return self._stop(action.label)
         if action.label != vision.RESHAPE_CONFIRM_LABEL:
@@ -820,22 +830,52 @@ class HotelEngine:
         return action
 
     def _learn_door_gain(self, x: int, now: float):
-        """Measure pixels-per-count from the last proportional door turn."""
+        """Measure pixels-per-count from the last door turn(s).
+
+        With no gain yet, the vision layer sends short probes.  Their motion
+        can be only a pixel or two at low sensitivity, so keep the original
+        badge position and let ``_execute`` add the next probe's counts until
+        the displacement is measurable.  After the gain is known, a normal
+        proportional turn is big enough to refine it directly.
+        """
         sample = self._door_turn_sample
         if sample is None:
             return
         before_x, step, at = sample
-        self._door_turn_sample = None
-        if abs(step) < DOOR_TURN_SAMPLE_MIN_COUNTS:
-            return
         if now - at > DOOR_TURN_SAMPLE_SECONDS:
+            self._door_turn_sample = None
+            return
+        if step == 0:
+            self._door_turn_sample = None
             return
         delta = x - before_x
-        if abs(delta) < DOOR_TURN_SAMPLE_MIN_PIXELS or delta * step >= 0:
+        if delta * step > 0:
+            self._door_turn_sample = None
+            return
+        known_gain = self._door_gain is not None
+        min_pixels = (
+            DOOR_TURN_SAMPLE_MIN_PIXELS
+            if known_gain else DOOR_PROBE_MIN_PIXELS
+        )
+        if abs(delta) < min_pixels:
+            # Keep the reference x and accumulated counts for the next probe.
+            return
+        if known_gain and abs(step) < DOOR_TURN_SAMPLE_MIN_COUNTS:
+            self._door_turn_sample = None
             return
         measured = abs(delta) / abs(step)
-        if not (DOOR_GAIN_MIN <= measured <= DOOR_GAIN_MAX):
+        if measured > DOOR_GAIN_MAX:
+            self._door_turn_sample = None
             return
+        if measured < DOOR_GAIN_MIN:
+            # At very low sensitivity the first accumulated probe crossing
+            # two pixels can still understate the true gain.  Keep the sample
+            # so a few more probes produce a more precise ratio; once a gain
+            # is known, reject noisy tiny movements instead.
+            if known_gain:
+                self._door_turn_sample = None
+            return
+        self._door_turn_sample = None
         if self._door_gain is None:
             self._door_gain = measured
         else:

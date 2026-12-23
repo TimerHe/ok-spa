@@ -284,17 +284,31 @@ class TestHotelVision(unittest.TestCase):
         # so a door at 960 is nudged toward the left-biased aim point.
         self.assertEqual(vision.door_direction(960), ("right_small", "对准战斗门"))
 
-    def test_door_turn_scales_mouse_counts_with_offset_and_gain(self):
+    def test_door_turn_probes_before_gain_then_scales_with_offset_and_gain(
+        self,
+    ):
         self.assertEqual(vision.door_turn(900), ("w", "靠近战斗门", None))
         key, label, step = vision.door_turn(1035)
         self.assertEqual((key, label), ("right_small", "对准战斗门"))
-        self.assertEqual(step, 1275)
+        # Unknown gain uses a short fixed probe so high mouse sensitivity
+        # cannot throw the badge outside the OCR search area.
+        self.assertEqual(step, vision.DOOR_TURN_PROBE_COUNTS)
+        self.assertEqual(
+            vision.door_turn(750)[2], -vision.DOOR_TURN_PROBE_COUNTS,
+        )
         self.assertEqual(vision.door_turn(1035, 0.15)[2], 765)
-        self.assertEqual(vision.door_turn(750)[2], -1417)
-        self.assertEqual(vision.door_turn(935, 0.8)[2], 60)
+        self.assertEqual(vision.door_turn(935, 0.8)[2], 37)
+        # High sensitivity must scale the minimum turn down too; the old
+        # 60-count floor could bounce 931 <-> 865 without ever aligning.
+        self.assertEqual(vision.door_turn(935, 8)[2], 4)
         self.assertEqual(vision.door_turn(1600, 0.03)[2], 1800)
-        self.assertEqual(vision.door_turn(1035, 0)[2], 1275)
-        self.assertEqual(vision.door_turn(1035, float("nan"))[2], 1275)
+        self.assertEqual(
+            vision.door_turn(1035, 0)[2], vision.DOOR_TURN_PROBE_COUNTS,
+        )
+        self.assertEqual(
+            vision.door_turn(1035, float("nan"))[2],
+            vision.DOOR_TURN_PROBE_COUNTS,
+        )
 
     def test_door_target_prefers_leftmost_battle_door_deterministically(self):
         view = StubView(locs={vision.DOOR_SEARCH: (
@@ -1788,17 +1802,89 @@ class TestHotelEngine(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertIn("客房寻珍", result.message)
         self.assertEqual(calls["first_turn_reads"], 1)
-        self.assertEqual([direction for direction, _ in turns],
-                         ["right_small", "left_small"])
-        self.assertGreater(turns[0][1], 0)
-        self.assertLess(turns[1][1], 0)
-        self.assertLess(abs(turns[1][1]), abs(turns[0][1]))
+        self.assertEqual(turns[0][1], vision.DOOR_TURN_PROBE_COUNTS)
+        self.assertGreater(len(turns), 1)
+        self.assertLessEqual(len(turns), 4)
+        self.assertTrue(all(direction.startswith("right")
+                            for direction, _ in turns))
         self.assertIsNotNone(engine._door_gain)
-        self.assertAlmostEqual(engine._door_gain, 0.2, places=2)
+        self.assertAlmostEqual(engine._door_gain, 0.2, delta=0.05)
         self.assertEqual(
             [action for action in session.actions if action[0] in ("down", "up")],
             [("down", "w"), ("up", "w")],
         )
+
+    def test_unknown_gain_probe_keeps_high_sensitivity_door_in_view(self):
+        # The user screenshot puts the battle label at x~1044 with gain
+        # unknown.  The old 0.09 first guess and 0.8 upper bound could both
+        # send it out of view (or reject the measurement) and spin forever.
+        for gain in (0.09, 0.6, 1.5, 8.0, 30.0):
+            with self.subTest(gain=gain):
+                session = FakeSession()
+                turns = []
+                position = {"x": 1044}
+
+                def fake_turn(
+                    task, session, guard, direction, feature="旅馆", step=None,
+                ):
+                    guard()
+                    turns.append((direction, step))
+                    session.actions.append(("turn", direction))
+                    if step is not None:
+                        position["x"] -= round(step * gain)
+
+                def reader(frame):
+                    if any(a[0] == "down" for a in session.actions):
+                        return StubView(texts={vision.MODAL_TITLE: "客房寻珍"})
+                    return room_view(1, 3, "I", doors=(position["x"],))
+
+                engine = HotelEngine(
+                    session, reader=reader, hit_factory=lambda f: None,
+                )
+                engine.expected_tier = "I"
+                engine.register_sent = True
+                engine.last_progress = (1, 3)
+                engine.rooms = [(1, 3)]
+                with patch.object(
+                    hotel_engine, "turn_view", side_effect=fake_turn,
+                ):
+                    result = engine.run()
+                self.assertFalse(result.ok)
+                self.assertIn("客房寻珍", result.message)
+                self.assertEqual(
+                    abs(turns[0][1]), vision.DOOR_TURN_PROBE_COUNTS,
+                )
+                # A blind "寻找战斗门" sweep uses the bare "right" key and no
+                # count.  No turn may escape the visible targeting steps.
+                self.assertTrue(all(
+                    step is not None and direction != "right"
+                    for direction, step in turns
+                ), turns)
+                self.assertLessEqual(len(turns), 6)
+                self.assertTrue(any(
+                    action == ("down", "w") for action in session.actions
+                ), turns)
+                self.assertIsNotNone(engine._door_gain)
+                self.assertAlmostEqual(
+                    engine._door_gain, gain, delta=max(0.05, gain * 0.15),
+                )
+
+    def test_low_sensitivity_probe_sample_survives_understated_measurement(
+        self,
+    ):
+        # Eight-count probes need several repeats to move 2-3 pixels at the
+        # low end of the supported sensitivity range.  The first 2-pixel
+        # movement (72 counts) reads 0.0278, just below the 0.03 floor; it
+        # must keep accumulating instead of clearing the sample and looping.
+        _session, engine = self._room_engine(lambda frame: None)
+        engine._door_turn_sample = (1044, 72, 0.0)
+        engine._learn_door_gain(1042, 1.0)
+        self.assertIsNone(engine._door_gain)
+        self.assertEqual(engine._door_turn_sample, (1044, 72, 0.0))
+        engine._door_turn_sample = (1044, 88, 0.0)
+        engine._learn_door_gain(1041, 1.0)
+        self.assertAlmostEqual(engine._door_gain, 3 / 88)
+        self.assertIsNone(engine._door_turn_sample)
 
     def test_conflicting_room_counter_stops(self):
         session = FakeSession()

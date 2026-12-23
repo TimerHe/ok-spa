@@ -42,13 +42,14 @@ DOOR_AIM_X = DOOR_SCREEN_CENTER_X + DOOR_AIM_OFFSET
 DOOR_ALIGN_PX = 30
 DOOR_FINE_PX = 55
 DOOR_SMALL_PX = 300
-# Camera steering uses proportional relative-mouse counts.  The first live
-# measurements moved the floating badge about 0.09 reference pixels per mouse
-# count; later measurements refine that gain in the engine.  Damping leaves a
-# small margin before the aim point so a close door never overshoots.
-DOOR_TURN_GAIN = 0.09
+# Camera steering uses proportional relative-mouse counts once the engine has
+# measured this user's pixels-per-count gain.  Before that, a short fixed
+# probe keeps the badge inside the OCR search area even at high sensitivity;
+# the engine measures the resulting displacement and refines the gain.  A
+# large proportional first guess (the old 0.09 px/count assumption) could
+# throw the badge out of view before any measurement was possible.
+DOOR_TURN_PROBE_COUNTS = 8
 DOOR_TURN_DAMPING = 0.85
-DOOR_TURN_MIN_COUNTS = 60
 DOOR_TURN_MAX_COUNTS = 1800
 # After the final boss dies, two plain floating labels mark the settlement
 # point (住宿激励) and the checkout point (退房离店).  Unlike the door badge,
@@ -900,12 +901,24 @@ def door_turn(x: int, gain: float | None = None) -> tuple[str, str, int | None]:
 
 
 def _proportional_turn(offset: int, gain: float | None = None) -> int:
-    """Return signed relative-mouse counts for a horizontal target offset."""
-    use_gain = DOOR_TURN_GAIN if gain is None else float(gain)
-    if not isfinite(use_gain) or use_gain <= 0:
-        use_gain = DOOR_TURN_GAIN
-    counts = int(round(abs(offset) / use_gain * DOOR_TURN_DAMPING))
-    counts = max(DOOR_TURN_MIN_COUNTS, min(DOOR_TURN_MAX_COUNTS, counts))
+    """Return signed relative-mouse counts for a horizontal target offset.
+
+    Without a measured gain, take a small fixed probe instead of assuming a
+    default sensitivity.  Once the gain is known, never impose a fixed large
+    minimum: sixty counts overshoot the aim point by more than the alignment
+    tolerance at high sensitivity and make the camera bounce left and right.
+    """
+    if gain is None:
+        counts = DOOR_TURN_PROBE_COUNTS
+    else:
+        use_gain = float(gain)
+        if not isfinite(use_gain) or use_gain <= 0:
+            counts = DOOR_TURN_PROBE_COUNTS
+        else:
+            counts = int(round(
+                abs(offset) / use_gain * DOOR_TURN_DAMPING,
+            ))
+            counts = max(1, min(DOOR_TURN_MAX_COUNTS, counts))
     return -counts if offset < 0 else counts
 
 
