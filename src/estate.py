@@ -200,6 +200,20 @@ class EstateRun:
         self.pending = None
         return self._finish(outcome, note)
 
+    def resume_after_pause(self, now):
+        """Restart the budgets after leaving a story-instance pause overlay.
+
+        The overlay is only left before any claim was sent; the task aborts a
+        run in which a pause shows up after a claim instead of calling this.
+        The frames seen before the pause are discarded so the next decision is
+        made from fresh readings.
+        """
+        self.deadline = float(now) + self.navigate_timeout
+        self.loading_deadline = float(now) + self.loading_timeout
+        self._unreadable_since = None
+        self._last_tick = None
+        self.session.reset()
+
     def _click_or_stop(self, reading, label, expected, now):
         point = reading.buttons.get(label)
         if point is None:

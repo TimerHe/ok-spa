@@ -100,6 +100,16 @@ class DailyExtrasRunner(DailyRewardsRunner):
         while self._clock() < deadline:
             self._check()
             image = self._capture()
+            if self._leave_instance(image):
+                # The pause overlay was left and the world HUD is back.  The
+                # Esc that opened the overlay must not count as "already
+                # pressed": from the world it is what opens the main menu.
+                clicked = None
+                back_sent = False
+                unknown_escape_done = False
+                unknown_since = None
+                missing_menu_since = None
+                continue
             if detect(image) is not None:
                 return
             now = self._clock()
