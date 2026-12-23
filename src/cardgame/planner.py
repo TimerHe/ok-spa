@@ -134,6 +134,11 @@ def plan(cards, st, need, stats, tol=TOL):
     return actions[top]
 
 
-def choose(cards, st, need):
-    """Live-game entry point: always uses the enhanced evaluator rules."""
+def enhanced_reference(cards, st, need):
+    """Enhanced E_s reference query; classic uses :func:`strategy.plan`."""
     return plan(cards, dict(st, enhanced=True), need, Counter())
+
+
+# Compatibility name for E_s and its existing offline tests. This is not the
+# live default and must not be selected by a classic game loop.
+choose = enhanced_reference

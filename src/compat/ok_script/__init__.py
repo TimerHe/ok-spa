@@ -97,6 +97,10 @@ __all__ = [
     "install_run_controls",
     "install_start_controller",
     "install_window",
+    "invalidate_foreground_tickets",
+    "issue_foreground_ticket",
+    "register_release_hook",
+    "release_navigation_key",
 ]
 
 _MODES = {"full", "minimal"}
@@ -323,15 +327,61 @@ def attach_executor_clock(executor, *, clock):
         return False
 
 
-def force_release_input(interaction, kind, name):
+def force_release_input(interaction, kind, name, owner=None):
     """Release a held mouse button or key without ok-script's focus gate.
 
     The adapter lives in ``src.compat.ok_script.forced_release``; this facade
     only exposes it so callers do not import framework internals themselves.
+    ``owner`` (executor or task) scopes the release of task-owned inputs such
+    as navigation keys pressed by a real keyboard.
     """
     from src.compat.ok_script.forced_release import force_release_input as _force
 
-    return _force(interaction, kind, name)
+    return _force(interaction, kind, name, owner=owner)
+
+
+def release_navigation_key(key, owner=None):
+    """Release a real-keyboard navigation key pressed by ``navigation.py``.
+
+    Exposed on the facade so ``forced_release`` can reach the navigation
+    module without importing it directly: ``navigation`` marks its held keys
+    in ``src.held_inputs``, which calls back into ``forced_release``.  Only
+    the task that pressed the key may release it when ``owner`` is given.
+    """
+    from src.compat.ok_script.navigation import release_navigation_key as _release
+
+    return _release(key, owner=owner)
+
+
+def issue_foreground_ticket(task, *, hwnd, point=None, window=None):
+    """Validate a foreground target now and return a one-shot gesture ticket.
+
+    The adapter lives in ``src.compat.ok_script.gesture_gate``; callers claim
+    the ticket immediately before their normal ok-script input call and
+    finish it with the observed outcome.  Raises ``GestureTicketDenied``
+    (with ``.code``) when the gesture is not allowed.
+    """
+    from src.compat.ok_script.gesture_gate import issue_foreground_ticket as _issue
+
+    return _issue(task, hwnd=hwnd, point=point, window=window)
+
+
+def invalidate_foreground_tickets(reason="invalidated"):
+    """Revoke every foreground gesture ticket issued so far."""
+    from src.compat.ok_script.gesture_gate import invalidate_foreground_tickets as _invalidate
+
+    return _invalidate(reason)
+
+
+def register_release_hook(subject, callback):
+    """Run ``callback`` before forced cleanup releases anything for ``subject``.
+
+    Returns an idempotent unregister callable.  Part of the gesture-ticket
+    cleanup contract (``src.compat.ok_script.forced_release``).
+    """
+    from src.compat.ok_script.forced_release import register_release_hook as _register
+
+    return _register(subject, callback)
 
 
 def install(app=None, *, rid=None, mode="full"):

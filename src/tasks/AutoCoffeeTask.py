@@ -1,6 +1,8 @@
 """Coffee Workshop automation (ported from silverpalace-auto's coffee.py)."""
 from __future__ import annotations
 
+import uuid
+
 from ok import Logger
 
 from src.claim_budget import ClaimBudget, valid_limit
@@ -71,7 +73,10 @@ class AutoCoffeeTask(ForegroundGuard, MyBaseTask):
         session = CoffeeSession(self)
         budget = None
         try:
-            budget = ClaimBudget(self.name, limit, CoffeeExit)
+            budget = ClaimBudget(
+                self.name, limit, CoffeeExit, group="coffee",
+                detail={"source": "coffee_manual", "run_id": uuid.uuid4().hex},
+            )
             budget.preflight()
             ensure_ready("coffee", session)
             engine = CoffeeEngine(session)

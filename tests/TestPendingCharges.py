@@ -125,12 +125,86 @@ class TestPendingChargeLedger(unittest.TestCase):
         self.assertEqual(snapshot.pending[0]["detail"]["dungeon"], "实战锻炼")
         self.assertTrue(snapshot.blocked)
 
-    def test_second_begin_is_refused_until_the_first_is_cleared(self):
+    def test_second_begin_in_same_group_is_refused_until_the_first_is_cleared(self):
         ledger = PendingChargeLedger(self.path)
-        ledger.begin("training", detail=DETAIL)
+        first = ledger.begin("training", detail=DETAIL)
         with self.assertRaises(PendingChargeError):
-            ledger.begin("coffee")
+            ledger.begin("training")
+        # Same kind, or an explicit group equal to the pending one, is refused.
+        with self.assertRaises(PendingChargeError):
+            ledger.begin("other", group="training")
         self.assertEqual(len(ledger.snapshot().pending), 1)
+        # A different risk group is an independent charge: it is allowed.
+        other = ledger.begin("daily_roam", detail={"section": "roam"})
+        self.assertEqual(other["group"], "daily_roam")
+        self.assertEqual([r["id"] for r in ledger.snapshot().pending], [first["id"], other["id"]])
+
+    def test_begin_is_grouped_by_scope_not_globally(self):
+        ledger = PendingChargeLedger(self.path)
+        self.assertEqual(ledger.begin("coffee")["group"], "coffee")
+        self.assertEqual(ledger.begin("daily_plan", group="daily")["group"], "daily")
+        self.assertEqual(ledger.begin("red_vine", group="  redvine  ")["group"], "redvine")
+        snapshot = ledger.snapshot()
+        self.assertEqual([r["kind"] for r in snapshot.pending], ["coffee", "daily_plan", "red_vine"])
+        self.assertTrue(snapshot.blocked)
+        # daily_plan belongs to the caller-chosen "daily" group.
+        self.assertEqual([r["id"] for r in snapshot.blocking_for("daily")], ["charge-0002"])
+        self.assertEqual([r["id"] for r in snapshot.blocking_for("coffee")], ["charge-0001"])
+        self.assertTrue(snapshot.blocked_for("coffee"))
+        self.assertFalse(snapshot.blocked_for("partner_gifts"))
+        self.assertEqual(snapshot.blocking_for("partner_gifts"), ())
+        self.assertTrue(ledger.blocked_for("daily"))
+        self.assertEqual([r["id"] for r in ledger.blocking_for("  daily  ")], ["charge-0002"])
+
+    def test_blank_group_is_rejected(self):
+        ledger = PendingChargeLedger(self.path)
+        with self.assertRaises(ValueError):
+            ledger.begin("coffee", group="   ")
+        with self.assertRaises(ValueError):
+            ledger.snapshot().blocking_for("")
+        self.assertFalse(self.path.exists())
+
+    def test_legacy_record_without_group_blocks_every_group(self):
+        legacy = make_record("charge-0001")
+        seed_pending(self.path, [legacy])
+        snapshot = PendingChargeLedger(self.path).snapshot()
+        self.assertFalse(snapshot.corrupt)
+        self.assertEqual([r["id"] for r in snapshot.blocking_for("coffee")], ["charge-0001"])
+        self.assertEqual([r["id"] for r in snapshot.blocking_for("daily_roam")], ["charge-0001"])
+        self.assertTrue(snapshot.blocked_for("partner_gifts"))
+        with self.assertRaises(PendingChargeError):
+            PendingChargeLedger(self.path).begin("coffee")
+        # A record whose stored group is blank makes the file corrupt.
+        bad = make_record("charge-0001")
+        bad["group"] = "   "
+        seed_pending(self.path, [bad])
+        corrupt = PendingChargeLedger(self.path).snapshot()
+        self.assertTrue(corrupt.corrupt)
+
+    def test_corrupt_ledger_blocks_every_group(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text("{broken", encoding="utf-8")
+        snapshot = PendingChargeLedger(self.path).snapshot()
+        self.assertTrue(snapshot.blocked_for("coffee"))
+        self.assertEqual(snapshot.blocking_for("coffee"), ())
+        with self.assertRaises(PendingChargeError):
+            PendingChargeLedger(self.path).begin("daily_roam")
+
+    def test_withdraw_only_removes_a_prepared_record(self):
+        ledger = PendingChargeLedger(self.path)
+        prepared = ledger.begin("daily_roam", detail={"section": "roam"})
+        self.assertTrue(ledger.withdraw(prepared["id"], now=120.0))
+        snapshot = PendingChargeLedger(self.path).snapshot()
+        self.assertEqual(snapshot.pending, ())
+        self.assertEqual(snapshot.archives[0]["resolution"], "withdrawn_before_send")
+        self.assertFalse(ledger.withdraw(prepared["id"]))
+        self.assertFalse(ledger.withdraw("charge-9999"))
+        # Once the click may have been sent, only manual review can archive it.
+        dispatched = ledger.begin("daily_roam", detail={"section": "roam"})
+        self.assertTrue(ledger.mark_dispatched(dispatched["id"]))
+        with self.assertRaises(PendingChargeError):
+            ledger.withdraw(dispatched["id"])
+        self.assertEqual([r["id"] for r in ledger.snapshot().pending], [dispatched["id"]])
 
     def test_blank_kind_is_rejected(self):
         ledger = PendingChargeLedger()
@@ -574,6 +648,44 @@ class TestPendingReviewUi(unittest.TestCase):
         dialog_class.assert_called_once_with(options, ledger=ledger)
         dialog.records_changed.connect.assert_called_once_with(options.refresh_pending_status)
         dialog.exec.assert_called_once_with()
+
+
+class TestConfirmedCount(unittest.TestCase):
+    def test_only_settled_receipts_count_and_filters_apply(self):
+        ledger = PendingChargeLedger()
+        first = ledger.begin("coffee", task="AutoCoffeeTask", group="coffee", now=100.0)
+        ledger.mark_dispatched(first["id"], now=101.0)
+        ledger.settle(first["id"], now=102.0)
+        second = ledger.begin("coffee", task="AutoCoffeeTask", group="coffee", now=110.0)
+        ledger.mark_dispatched(second["id"], now=111.0)
+        ledger.archive_manually(second["id"], note="checked in game", now=112.0)
+        third = ledger.begin("coffee", task="AutoCoffeeTask", group="coffee", now=120.0)
+        ledger.withdraw(third["id"], now=121.0)
+        fourth = ledger.begin("red_vine", task="AutoCardGameTask", group="red_vine", now=130.0)
+        ledger.mark_dispatched(fourth["id"], now=131.0)
+        ledger.settle(fourth["id"], now=132.0)
+        fifth = ledger.begin("coffee", task="AutoCoffeeTask", group="coffee", now=140.0)
+        ledger.mark_dispatched(fifth["id"], now=141.0)
+        ledger.settle(fifth["id"], now=142.0)
+
+        snapshot = ledger.snapshot()
+        self.assertEqual(snapshot.confirmed_count(), 3)
+        self.assertEqual(snapshot.confirmed_count("coffee"), 2)
+        self.assertEqual(snapshot.confirmed_count(kind="red_vine"), 1)
+        self.assertEqual(snapshot.confirmed_count("coffee", since=142.0), 1)
+        self.assertEqual(snapshot.confirmed_count("coffee", since=143.0), 0)
+        self.assertEqual(snapshot.confirmed_count(since=135.0), 1)
+        resolutions = sorted(record["resolution"] for record in snapshot.archives)
+        self.assertEqual(resolutions, ["archived_by_user", "confirmed", "confirmed",
+                                       "confirmed", "withdrawn_before_send"])
+
+    def test_delta_between_two_reads_is_the_confirmed_claims_of_one_round(self):
+        ledger = PendingChargeLedger()
+        before = ledger.snapshot().confirmed_count("coffee")
+        record = ledger.begin("coffee", task="AutoCoffeeTask", group="coffee")
+        ledger.mark_dispatched(record["id"])
+        ledger.settle(record["id"])
+        self.assertEqual(ledger.snapshot().confirmed_count("coffee") - before, 1)
 
 
 if __name__ == "__main__":

@@ -40,7 +40,7 @@
 - 键位：内置自动化发送的键盘按键统一从 `src/keybindings.key_for(action)` 解析，动作、默认值、白名单和冲突校验都在 `src/keybindings.py`，保存在 `configs/keybindings.json`；「按键设置」页由 `src/keybindings_page.py` 提供。鼠标按键、输入文本以及自动闪避/自动战斗各自的任务设置不走这张表。新增内置按键动作时把它加入 `ACTIONS`，不要在任务里再写字面键名。
 - 历练队列：`src/training_queue.py` 的 `QueuePolicy` 冻结倍率、预留、战斗超时与跳过策略，`estimate_queue()` 生成的分项计划只假设前项按计划完成（每场按 30/60 精力估）；运行器把策略与计划快照写入报告，每个条目仍由普通 `TrainingRunner` 执行。不可直达跳过只在尚未入场、未开战、没有未核对领奖时生效，由 `TrainingFlow.dismiss_indirect_to_world()` 只发送返回键并确认世界主界面；其余情况保持停止。
 - 希尔伯特旅馆：`src/hotel/vision.py` 只从当前画面读取界面文字、进度与战斗/结算页并给出动作，不发出输入；`src/hotel/adapter.py` 把 `ForegroundSession` 的画面统一为 1920×1080 并在停止时松开按住的键与鼠标左键；`src/hotel/combat.py` 复用 `src/battle_vision.py` 的共享 HUD 模板和 `src/combat_input.py` 的互斥锁，等待简化战斗界面、锁一次目标、按住左键并在化解/闪避提示时短暂松开鼠标或按 Shift；`src/hotel/engine.py` 用有界状态机完成进入、切换关卡、选择关卡/难度/推荐队伍（关卡来自大厅入口，难度可为跟随当前/最低/最高/最高低一档/固定 I–V；四槽全空时按推荐队伍设置应用推荐项或手动停止，其余情况不修改原阵容）、寻门、前进、开战、战后选卡（按数字键 2 选中间一张，不点击卡面）、按「最终住宿激励」设置领取双倍、单倍或放弃、关闭奖励弹窗、结算页只点「退出」并确认回到大厅，其余页面立即停止并截图。转向复用 `src/camera_control.py`，不再单独实现一套鼠标转动。仅支持简体中文 16:9；目前有离线测试与录屏标注，尚未完成可交互的真机端到端验证。
-- 红藤卡牌：`CardGameRunner` 保留会话、OCR 与战役流程，并把状态持久化、商店交易、回合出牌分别委托给 `src/cardgame/store.py`、`shop.py`、`pilot.py`；原有 runner 方法名继续作为兼容入口，便于测试和渐进迁移。经典策略、推演与商店估值位于 `strategy.py`、`rollout.py`、`advise.py`、`market.py`、`planner.py`；v1.0.21 的可选 E_s 出牌与知者商店估值分别位于 `es_play.py`、`es_value.py`。任务只把主动开启的 `Use E_s Strategy` 等选项传入运行器，默认仍走经典路径；`Allow Selling Knowers` 还需通过弹窗名称、说明、退款及知者数量核对才能确认一次出售。E_s、库拉蒂同花与单角色即停均只有离线逻辑测试，尚无真机端到端校准。
+- 红藤卡牌：`CardGameRunner` 保留会话、OCR 与战役流程，并把状态持久化、商店交易、回合出牌分别委托给 `src/cardgame/store.py`、`shop.py`、`pilot.py`；原有 runner 方法名继续作为兼容入口，便于测试和渐进迁移。经典策略、推演与商店估值位于 `strategy.py`、`rollout.py`、`advise.py`、`market.py`、`planner.py`；v1.0.21 的可选 E_s 出牌与知者商店估值分别位于 `es_play.py`、`es_value.py`。`src/cardgame/decision.py` 是默认策略路由的唯一入口：选择出牌在经典与 E_s 之间二选一；只有显式开启 E_s 且商店轮次为完整的 `1/14` 到 `13/14` 时才采用 E_s 商店估值，`14/14` 及以后或读数不明确均走经典。任务传入显式开关并默认关闭 E_s；新安装默认开启红藤领奖、上限 99，任务配置版本迁移让旧配置保留原领奖开关与上限并只提示一次。`Allow Selling Knowers` 还需通过弹窗名称、说明、退款及知者数量核对才能确认一次出售。E_s、库拉蒂同花与单角色即停均只有离线逻辑测试，尚无真机端到端校准。
 - 日常任务：`src/daily_plan.py` 统一保存步骤/执行组元数据及中英文标题、说明，`src/training_options.py` 统一保存历练默认值、选项和范围；面板只负责渲染。自定义内联双语文案的语言选择集中在 `src/ui_text.py`。日常页每秒的定时刷新和任务事件刷新只写入实际变化的控件状态；历练设置重载时，只有分类对应的副本列表变化才清空并重建下拉框，避免空闲刷新导致闪烁或打断正在操作的下拉菜单。
 - 诊断日志：`src/diagnostic_log.py` 复用单个轮转文件 handler，并在目标变更、重置和进程退出时关闭；写入失败仍不影响任务执行。
 
@@ -355,6 +355,18 @@ ok-script 3.0.31 没有公开的子会话扩展点，`src/child_session_python.p
 PR 完整解决某个 issue 时，请在 PR 描述里写 `Closes #N`；`Fixes #N`、`Resolves #N` 及对应的过去式也受支持，多个 issue 需为每个各写一次完整关键词（如 `Closes #12, closes #13`）。GitHub 只在 PR **合并进默认分支**时解析描述里的关闭关键词并自动关闭对应 issue；只写 `Part of #N`、`Related #N` 或正文提到 `#N` 都不会关闭。`Part of #N` 只用于确实只完成部分工作的 PR，完整交付时不要使用。
 
 `.github/workflows/issue_closing_reminder.yml` 会在 PR 描述（`opened` / `reopened` / `edited` / `ready_for_review`）引用了本仓库仍打开的 issue、却没有用关闭关键词覆盖它时，在该 PR 上维护一条中文提醒评论（同一 PR 只保留一条）；把描述改成 `Closes #N` 后提醒会自动更新或删除。它只处理目标分支为默认分支且非草稿的 PR，以 `pull_request_target` 触发并显式 checkout 默认分支，只执行默认分支上的 `tools/issue_link_reminder.py`，不读取或执行 PR 分支的代码；公开仓库需要把该工作流加入上述 Actions policy 的允许路径。
+
+## 冷启动热更新恢复
+
+点击官方启动器「开始游戏」后，冷启动恢复会短暂观察热更新提示。策略集中在 `src/hot_update.py::recover_hot_update`：单飞、拒绝歧义或无法确认的目标、最多两次前台确认点击、旧进程未退出绝不接受重启、最多一次有界补拉起。`src/startup_recovery.py` 负责短宽限内的轮询并通过回调注入启动器操作，避免与 `src/quick_launch.py` 形成循环导入；启动器点击与游戏窗口确认复用 `src/compat/ok_script/screen_click.py` 和 `launcher_click.py` 的前台校验，不提供后台输入回退。`src/game_process_lease.py` 用 PID、创建时间和可执行文件记录本进程实际点击并成功就绪的游戏；未知存活状态不得当作旧进程已退出。`src/compat/ok_script/startup_ocr.py` 只读取公共 executor 的下一帧和默认 OCR 引擎，采集或解析失败时按未确认处理。离线单测使用模拟进程、窗口、时钟与输入，不代表真机或打包宿主验证。
+
+## 实验性物理鼠标屏蔽
+
+`src/compat/ok_script/mouse_suppression.py` 是默认开启、可在设置中关闭的项目级适配。核实基线为 `ok-script==3.0.31`：其 `PynputInteraction`/前景会话只负责通过公共 `executor.interaction` 发送输入和提交前检查，没有提供「在一次已签发票的点击发送期间暂时屏蔽真实物理鼠标事件」的公共接口或扩展点；`ReleaseCancellation` 也无法让框架的前景安全检测阻止人工鼠标事件抢占同一窗口。因此本适配只在 `foreground_click.py` 的历练受控点击路径接入：仍由公共 `task.click` 完成点击，开关通过 `BaseTask.get_global_config` 读取 `src/config_options.py` 的 `ConfigOption`，强制释放复用 `forced_release` 钩子；不 monkeypatch ok-script 的输入或调度，也不改动独立后台/ChildSession 分支。若上游提供等价的公共手势隔离 API，应删除该适配并迁移到框架入口。
+
+该模块的可验证约束：默认开启，读取失败/非布尔 `True` 按关闭处理（安全方向）；环境变量 `OK_SPA_MOUSE_SUPPRESSION` 只可应急关闭；仅在拿到一次点击票据后尝试安装 `WH_MOUSE_LL`，活动预算上限 `MAX_GUARD_SECONDS=0.2`，唤醒/卸载确认各有界超时。驱动器只观察或吞放事件，不注入、不合成；带 `LLMHF_INJECTED`/`LLMHF_LOWER_IL_INJECTED` 的鼠标事件、键盘和非鼠标消息放行，活动期间新吞下的按钮成对跟踪，保护前已按下或无记录的抬起永不吞。热路径/等待出错 fail-open，但点击前若已取消必须抛 `MouseSuppressionCancelled` 且不再发送；钩子不可用/未就绪则记录保护不可用并按原安全检查走普通点击。点击交付后保护到期或被取消不重试，卸载确认前不执行点击后等待；卸载或停止失败标记 `failed`/`unhook_confirmed=False`，不能显示为已成功释放。活动中的取消事件同时用于 `forced_release` 等待，避免释放按住的键鼠与吞事件重叠；这些路径都有离线测试。
+
+**验证边界**：`tests/TestMouseSuppression.py` 用假钩子驱动和假任务/票据覆盖状态、事件、回退、取消防护与 `foreground_click` 接入；旧回归和全量仍须运行。它们不向真实 Windows 安装低级钩子，不注入真实实体键鼠，也不验证游戏接收点击，因而**不能证明** `WH_MOUSE_LL` 在真实杀毒/权限环境、实际鼠标硬件或游戏前台焦点下的行为；需在普通用户交互桌面手动开启该设置并以真实鼠标验证，当前不能声称已真机验证。
 
 ## 提交前检查
 

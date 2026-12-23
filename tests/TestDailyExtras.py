@@ -171,6 +171,17 @@ class StateOcr:
 
 
 class TestDailyExtrasRunner(unittest.TestCase):
+    def setUp(self):
+        # Never touch the real pending-charge ledger: every runner test gets
+        # its own throw-away ledger file.
+        from src.pending_charges import PendingChargeLedger
+        self._ledger_dir = tempfile.TemporaryDirectory()
+        self.ledger = PendingChargeLedger(Path(self._ledger_dir.name) / "pending_charges.json")
+        patcher = patch("src.daily_rewards.default_ledger", return_value=self.ledger)
+        patcher.start()
+        self.addCleanup(self._ledger_dir.cleanup)
+        self.addCleanup(patcher.stop)
+
     def full_harness(self):
         st = {"screen": "world", "boxes": [], "return_after_got": None}
         ocr = StateOcr(st)
@@ -333,11 +344,13 @@ class TestDailyExtrasRunner(unittest.TestCase):
     def test_full_signin_and_mail_flow_claims_and_confirms_receipts(self):
         session, ocr, _ = self.full_harness()
         report = DailyExtrasRunner(session, reader=DailyExtrasReader(task=ocr),
-                                   stability_timeout=.05, poll=.001).run()
+                                   stability_timeout=.05, poll=.001,
+                                   sections=["signin", "mail"]).run()
         self.assertEqual(report.outcome, "completed", report.reason)
         self.assertTrue(report.claim_confirmed)
         self.assertTrue(report.returned_home)
-        self.assertEqual(report.sections, {"signin": "claimed", "mail": "claimed"})
+        self.assertEqual(report.sections,
+                         {"signin": "claimed", "mail": "claimed", "forecast": "disabled"})
         ready_point = mail_ready_point()
         self.assertEqual(session.clicks,
                          [(200, 400), (430, 560), (640, 661),
@@ -349,7 +362,8 @@ class TestDailyExtrasRunner(unittest.TestCase):
     def test_failed_signin_does_not_stop_mail(self):
         session, ocr, _ = self.full_harness()
         runner = DailyExtrasRunner(session, reader=DailyExtrasReader(task=ocr),
-                                   stability_timeout=.05, poll=.001)
+                                   stability_timeout=.05, poll=.001,
+                                   sections=["signin", "mail"])
 
         def fail_signin():
             raise RewardsError("sign-in page was not confirmed")
@@ -358,7 +372,8 @@ class TestDailyExtrasRunner(unittest.TestCase):
         report = runner.run()
         self.assertEqual(report.outcome, "partial")
         self.assertTrue(report.claim_confirmed)
-        self.assertEqual(report.sections, {"signin": "failed", "mail": "claimed"})
+        self.assertEqual(report.sections,
+                         {"signin": "failed", "mail": "claimed", "forecast": "disabled"})
         self.assertIn("signin: sign-in page was not confirmed", report.reason)
         self.assertTrue(report.returned_home)
 

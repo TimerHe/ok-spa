@@ -1,4 +1,4 @@
-"""Conservative readings for optional daily sign-in and mail pages.
+"""Conservative readings for optional daily sign-in, mail and forecast pages.
 
 Sign-in keeps its visible-label OCR.  The mailbox has no reliable OCR label on
 its Esc-menu envelope shortcut, and its greyed-out "领取全部" is still read by
@@ -9,6 +9,11 @@ claim-all tone has to agree with the matched state and with a bright per-mail
 indicator remaining after all-mail claims.  Otherwise the reading is unknown
 and no input is authorized.  The runner still captures fresh frames and asks
 for stable agreement before clicking.
+
+The optional fourteen-day forecast page has not been calibrated against real
+16:9 frames yet, so ``forecast`` always reads ``None``: nothing about its
+entry, title, button or thresholds is guessed.  The runner can only be
+exercised with test doubles until those frames exist.
 """
 from dataclasses import dataclass
 from functools import lru_cache
@@ -180,6 +185,15 @@ class MailSnapshot:
     label: str = ""
 
 
+@dataclass(frozen=True)
+class ForecastSnapshot:
+    """Fourteen-day forecast state.  ``ready`` is the only value offering a click."""
+
+    kind: str
+    point: tuple[int, int] | None = None
+    label: str = ""
+
+
 class DailyExtrasReader(RewardsReader):
     """Read sign-in by OCR and the mailbox by calibrated visual evidence."""
 
@@ -244,6 +258,18 @@ class DailyExtrasReader(RewardsReader):
                 return MailSnapshot("unknown")
             return MailSnapshot("done")
         return MailSnapshot("unknown")
+
+    def forecast(self, image):
+        """Read the fourteen-day forecast page, or ``None`` when unconfirmed.
+
+        There are no real 16:9 frames of this page yet, so its entry, title,
+        claim button, regions and thresholds are not guessed here.  Until a
+        future change calibrates them from real frames (2304x1296 preferred,
+        1920x1080 and at least 1280x720), this method never recognizes the
+        page: it returns ``None``, so neither navigation nor the runner can
+        send a click for the forecast step.
+        """
+        return None
 
     def menu_entry(self, image, kind):
         """Locate an unambiguous city-events or mailbox entry in the Esc menu.

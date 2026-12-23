@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 try:  # imported as ``src.cardgame.shop``
-    from . import advise, market, name_check
+    from . import advise, decision, market, name_check
     from .errors import CardGameExit
     from .shared import (
         SHOP_NEXT,
@@ -18,6 +18,7 @@ try:  # imported as ``src.cardgame.shop``
     )
 except ImportError:  # pragma: no cover - direct script-style import
     import advise  # type: ignore
+    import decision  # type: ignore
     import market  # type: ignore
     import name_check  # type: ignore
     from errors import CardGameExit  # type: ignore
@@ -250,9 +251,9 @@ class CardGameShop:
 
     def run(self, ls):
         r = self.runner
-        if getattr(r, "experimental_strategy", False):
-            return self._run_es(ls)
         st = r.st
+        if decision.shop_mode(getattr(r, "experimental_strategy", False), st.get("cur_round")) == decision.ES:
+            return self._run_es(ls)
         rerolls = 0
         for turn in range(7):
             ls = r._look()
@@ -297,7 +298,9 @@ class CardGameShop:
                 r._log("停止，钱读不到", money)
                 return False
 
-            rows = market.select_lagers(st, market.offers(st, ls))
+            rows = market.offers(st, ls)
+            if getattr(r, "experimental_strategy", False):
+                rows = market.select_lagers(st, rows)
             r._log("商店", money, [l["t"] for l in ls if min(abs(l.get("cy", 1e9) - 309), abs(l.get("cy", 1e9) - 531)) < 10], [(row[0], row[1]) for row in rows])
             for w, n, x, y, rec in rows:
                 local = r._price((x, y))

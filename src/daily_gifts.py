@@ -7,6 +7,9 @@ from src.daily_gift_reader import GiftReader, Page
 from src.daily_rewards import DailyRewardsRunner, RewardsError, _is_stopped_error
 from src.pending_charges import default_ledger
 
+#: Ledger blocking group shared by partner-gift and gift-restock records.
+GIFT_GROUP = "partner_gifts"
+
 
 class GiftRunner(DailyRewardsRunner):
     def __init__(self, session, reader=None, ledger=None, **kwargs):
@@ -106,7 +109,8 @@ class GiftRunner(DailyRewardsRunner):
         self._check()
         if self.reader.read(self._capture()) != page:
             raise RewardsError("提交前页面已变化，未点击。")
-        self.pending = self.ledger.begin(kind, task="AutoDailyTask", detail=detail)["id"]
+        self.pending = self.ledger.begin(
+            kind, task="AutoDailyTask", detail=detail, group=GIFT_GROUP)["id"]
         if not self.ledger.mark_dispatched(self.pending):
             raise RewardsError("无法记录派发状态，未点击。")
         self._click(*page.button)
@@ -235,8 +239,9 @@ class GiftRunner(DailyRewardsRunner):
                 status, reason = "not_applicable", "同谋赠礼未开启、未配置收礼人或处于只读模式。"
             else:
                 state = self.ledger.snapshot()
-                if state.blocked:
-                    self.pending = ", ".join(r["id"] for r in state.pending)
+                waiting = state.pending if state.corrupt else state.blocking_for(GIFT_GROUP)
+                if state.corrupt or waiting:
+                    self.pending = ", ".join(r["id"] for r in waiting)
                     raise RewardsError("待核账本存在未决记录或不可读。")
                 for row in value["rows"]:
                     if self.shared_left == 0:

@@ -29,9 +29,21 @@ _KIND_LABELS = {
     "activity_reward": ("活动领奖", "Activity claim"),
     "coffee": ("咖啡领取", "Coffee claim"),
     "red_vine": ("红藤领奖", "Red vine claim"),
+    "daily_roam": ("日常漫游领奖", "Daily roam reward"),
+    "daily_pass": ("日常行令领奖", "Daily pass reward"),
+    "daily_plan": ("日常阶段礼领奖", "Daily stage-plan reward"),
+    "daily_signin": ("日常开幕签到领奖", "Daily sign-in reward"),
+    "daily_mail": ("日常邮件领取", "Daily mailbox claim"),
+    "fourteen_day_forecast": ("日常十四日推演领奖", "Daily fourteen-day forecast claim"),
 }
 _TASK_LABELS = {
     "training": ("自动日常（历练步骤）、自动历练", "Auto Daily (training step), Auto Training"),
+    "daily_roam": ("自动日常（城中漫游）", "Auto Daily (roam activity)"),
+    "daily_pass": ("自动日常（侦探行令）", "Auto Daily (battle pass)"),
+    "daily_plan": ("自动日常（阶段计划）", "Auto Daily (stage plan)"),
+    "daily_signin": ("自动日常（开幕签到）", "Auto Daily (sign-in)"),
+    "daily_mail": ("自动日常（邮件）", "Auto Daily (mailbox)"),
+    "fourteen_day_forecast": ("自动日常（十四日推演）", "Auto Daily (fourteen-day forecast)"),
 }
 _MODE_LABELS = {
     "until_empty": ("刷到体力不足", "Until stamina runs out"),
@@ -241,10 +253,11 @@ class PendingReviewDialog(QDialog):
         self.intro_label = Label(
             _tr(
                 "以下操作已记录在磁盘上，但还没有收到能确认的领奖回执。为防止重复扣费，"
-                "历练、咖啡和红藤领奖会暂停。请进入游戏核对余额与奖励，确认后逐条归档；"
+                "同一类别的后续领取会暂停，其他类别照常执行。请进入游戏核对余额与奖励，确认后逐条归档；"
                 "归档只解除该条阻断，不会补记或恢复预算，也不会删除原记录。",
                 "These operations are on disk without a verifiable reward receipt. To avoid "
-                "charging twice, training, Coffee and Redvine claims pause. Check balances and rewards in the "
+                "charging twice, later claims of the same category pause while other categories keep working. "
+                "Check balances and rewards in the "
                 "game, then archive each record separately. Archiving only clears that block; "
                 "it does not restore the budget or delete the original record.",
             ),
@@ -300,9 +313,9 @@ class PendingReviewDialog(QDialog):
 
         if self.snapshot.corrupt:
             warning = _pick(
-                "待核记录文件无法安全读取，历练、咖啡和红藤领奖已暂停。请修复或恢复该文件，"
+                "待核记录文件无法安全读取，所有领取步骤已暂停。请修复或恢复该文件，"
                 "不要直接删除它。",
-                "The pending-record file cannot be read safely, so training and activity claims are paused. "
+                "The pending-record file cannot be read safely, so every claim step is paused. "
                 "Repair or restore that file; do not delete it.",
             )
             text = f"{warning}\n{self.snapshot.error}"
