@@ -76,8 +76,13 @@ class Words:
 
 
 class GiftReader(RewardsReader):
+    PROFILE_STRICT_THRESHOLD = .86
+    PROFILE_SOFT_THRESHOLD = .72
+    PROFILE_LEVEL_SOFT_THRESHOLD = .84
+
     def read(self, frame):
-        words = Words(self.words(frame, 0, 0, 1280, 720, threshold=.86))
+        words = Words(self.words(frame, 0, 0, 1280, 720,
+                                 threshold=self.PROFILE_STRICT_THRESHOLD))
         at = words.point
         if at("提示", 640, 276, 65, 22):
             name = words.match(r"是否返回事务所,向(.+)赠送礼物\?", 640, 352, 75, 24)
@@ -87,13 +92,16 @@ class GiftReader(RewardsReader):
             return None
         if at("同谋", 757, 400, 30, 23) and at("银河商港", 979, 399, 42, 23):
             return Page("menu")
-        if at("侧写", 85, 32, 50, 16) and at("默契等级", 454, 182, 45, 15):
-            name = words.match(r"([\u4e00-\u9fff·]{1,12})", 125, 52, 80, 12)
-            if name and at(name, 270, 216, 90, 19):
-                level = self._level(frame, (410, 194, 501, 278))
-                if level is not None and (level >= 10 or at("赠礼", 562, 162, 36, 18)):
-                    return Page("profile", name, level)
-            return None
+        profile = self._profile(frame, words)
+        if profile is None:
+            # A rotating character or a UI transition can blur the profile
+            # labels just after the click. Re-read with a softer floor before
+            # giving up; every other page keeps the strict threshold.
+            soft = Words(self.words(frame, 0, 0, 1280, 720,
+                                    threshold=self.PROFILE_SOFT_THRESHOLD))
+            profile = self._profile(frame, soft, soft=True)
+        if profile is not None:
+            return profile
         if at("互动", 720, 350, 50, 18) and at("对话", 720, 401, 50, 20):
             return Page("talk", button=(720, 401))
         if at("默契等级", 1190, 110, 42, 15):
@@ -113,8 +121,27 @@ class GiftReader(RewardsReader):
             return Page("shop")
         return None
 
-    def _level(self, frame, region):
-        digit = _one(self.words(frame, *region, scale=3, threshold=.92))
+    def _profile(self, frame, words, soft=False):
+        """Recognise the partner profile without relying on the corner label.
+
+        ``侧写`` sits under the top-left banner in failure screenshots and can
+        be missed while the character model animates; ``默契等级`` beside the
+        large level digit plus the repeated name is unique to this page.
+        """
+        at = words.point
+        if not at("默契等级", 454, 182, 55, 22):
+            return None
+        name = words.match(r"([\u4e00-\u9fff·]{1,12})", 125, 52, 80, 12)
+        if not name or not at(name, 270, 216, 95, 22):
+            return None
+        threshold = (.92 if not soft else self.PROFILE_LEVEL_SOFT_THRESHOLD)
+        level = self._level(frame, (410, 194, 501, 278), threshold=threshold)
+        if level is None or (level < 10 and not at("赠礼", 562, 162, 45, 22)):
+            return None
+        return Page("profile", name, level)
+
+    def _level(self, frame, region, threshold=.92):
+        digit = _one(self.words(frame, *region, scale=3, threshold=threshold))
         if digit and re.fullmatch(r"[1-9]|10", digit[0]):
             return int(digit[0])
         return None

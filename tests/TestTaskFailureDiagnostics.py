@@ -67,6 +67,8 @@ class TestTaskFailureDiagnostics(unittest.TestCase):
             self.assertEqual([100.0, 100.0, 300.0, 200.0], explicit["box"])
             # The UID region was painted black before the boxes were drawn.
             self.assertLess(int(image[710, 30].max()), 5)
+            # The top-left ``侧写`` label stays visible for daily gift OCR.
+            self.assertGreaterEqual(int(image[32, 86].max()), 200)
             # Orange click crosshair and cyan feature box are really painted.
             orange = np.array([64, 159, 255], dtype=np.uint8)
             cyan = np.array([255, 220, 80], dtype=np.uint8)

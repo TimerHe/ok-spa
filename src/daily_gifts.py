@@ -9,6 +9,8 @@ from src.pending_charges import default_ledger
 
 
 class GiftRunner(DailyRewardsRunner):
+    PROFILE_TIMEOUT = 20
+
     def __init__(self, session, reader=None, ledger=None, **kwargs):
         super().__init__(session, reader=reader or GiftReader(getattr(session, "task", None)), **kwargs)
         self.ledger = ledger if ledger is not None else default_ledger()
@@ -58,7 +60,7 @@ class GiftRunner(DailyRewardsRunner):
     def _find(self, name):
         self._menu_from_world()
         self._click(757, 382)
-        page = self._see("profile")
+        page = self._see("profile", timeout=self.PROFILE_TIMEOUT)
         # E may wrap or stop at the far end. In the latter case walk back
         # with Q. Never treat the previous portrait as the requested one.
         for key in ("e", "q"):
@@ -69,7 +71,7 @@ class GiftRunner(DailyRewardsRunner):
                 seen.add(page.name)
                 self._press(key)
                 self._wait(.45)
-                page = self._see("profile")
+                page = self._see("profile", timeout=self.PROFILE_TIMEOUT)
             if page.name == name:
                 return page
         self._leave(page)

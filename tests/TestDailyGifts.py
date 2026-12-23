@@ -231,6 +231,24 @@ class TestDailyGifts(TestCase):
         self.assertEqual(replay.actions.count(SEND), 1)
         self.assertEqual(replay.runner.spent, 2000)
 
+    def test_profile_transient_animation_delays_without_blocking(self):
+        replay = Replay([*START, BAG, selected(), replace(BAG, counts=Counts(2, 11)), VISITOR, WORLD])
+        normal_read = replay.read
+        misses = {"left": 16}
+
+        def animated(frame):
+            if replay.actions == [(757, 382)]:
+                if misses["left"] > 0:
+                    misses["left"] -= 1
+                    return None
+                return PROFILE
+            return normal_read(frame)
+
+        replay.read = animated
+        result = replay.runner.run(config())
+        self.assertTrue(result.success, result.report)
+        self.assertEqual(replay.actions[1:3], [(757, 382), (547, 192)])
+
 
 class TestGiftReader(TestCase):
     def test_color_and_dimmed_tiles(self):
@@ -285,3 +303,27 @@ class TestGiftReader(TestCase):
             reader.words = Mock(return_value=[("提示", 640, 276), (prompt, 635, 352),
                                                ("确认", 754, 424), ("取消", 524, 425)])
             self.assertEqual(reader.read(None), OFFICE if NAME in prompt else None)
+
+    def test_profile_tolerates_hidden_corner_label_and_soft_ocr(self):
+        reader = GiftReader(templates=Mock())
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        # No ``侧写`` corner label, and both labels drifted outside the old
+        # tight boxes while the character model finishes its entrance spin.
+        labels = [("默契等级", 505, 200), (NAME, 130, 60), (NAME, 280, 220), ("赠礼", 600, 178)]
+        level = [("1", 460, 230)]
+        calls = []
+
+        def fake_words(frame, *args, **kwargs):
+            threshold = kwargs.get("threshold", 1)
+            calls.append((kwargs.get("scale") == 3, threshold))
+            if kwargs.get("scale") == 3:
+                return level if threshold <= reader.PROFILE_LEVEL_SOFT_THRESHOLD else []
+            return labels if threshold <= reader.PROFILE_STRICT_THRESHOLD else []
+
+        reader.words = fake_words
+        self.assertEqual(reader.read(frame), Page("profile", NAME, 1))
+        self.assertIn((True, reader.PROFILE_LEVEL_SOFT_THRESHOLD), calls)
+        self.assertIn((False, reader.PROFILE_SOFT_THRESHOLD), calls)
+        level.clear()
+        calls.clear()
+        self.assertIsNone(reader.read(frame))
