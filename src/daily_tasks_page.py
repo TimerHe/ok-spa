@@ -26,7 +26,8 @@ from src.daily_gift_panel import DailyGiftOptions
 from src.daily_training_panel import DailyTrainingOptions
 from src.task_icons import task_icon
 from src import training_options, training_queue
-from src.ui_polish import _confirm_dialog, config_has_changes
+from src.ui_dialogs import confirm_dialog as _confirm_dialog
+from src.ui_polish import config_has_changes
 
 
 _PLAN_KEYS = (*STEP_CONFIG_KEYS, ORDER_KEY)

@@ -6,6 +6,8 @@ from PySide6.QtWidgets import (
     QListWidget, QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 
+from ok.ui.qt.kit.theme import theme
+
 from src import gift_plan as plan
 from src.ui_text import tr as _tr
 
@@ -45,6 +47,7 @@ class DailyGiftOptions(QWidget):
 class GiftDialog(QDialog):
     def __init__(self, value, parent=None):
         super().__init__(parent)
+        theme.install(self)
         self.value = deepcopy(value)
         self.rows = self.value["rows"]
         self.setWindowTitle(_tr("同谋赠礼", "Partner gifts"))

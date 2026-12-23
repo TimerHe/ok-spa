@@ -44,6 +44,23 @@
 - 日常任务：`src/daily_plan.py` 统一保存步骤/执行组元数据及中英文标题、说明，`src/training_options.py` 统一保存历练默认值、选项和范围；面板只负责渲染。自定义内联双语文案的语言选择集中在 `src/ui_text.py`。日常页每秒的定时刷新和任务事件刷新只写入实际变化的控件状态；历练设置重载时，只有分类对应的副本列表变化才清空并重建下拉框，避免空闲刷新导致闪烁或打断正在操作的下拉菜单。
 - 诊断日志：`src/diagnostic_log.py` 复用单个轮转文件 handler，并在目标变更、重置和进程退出时关闭；写入失败仍不影响任务执行。
 
+### 依赖分层与模块边界 {#dependency-layering}
+
+`src/` 的模块依赖按「叶子模块（只用标准库、第三方库或 ok-script，不导入 `src.*`）→ 领域识别、输入与流程 → 运行协调 → `src/compat/ok_script` 兼容组合根 → 任务与界面入口」的方向收敛。`tests/TestDependencyLayering.py` 用 `ast` 只读扫描整个 `src/` 并锁住两条规则：模块顶层 import 必须无环；函数内延迟 import 若成环，只能经过组合根 `src.compat.ok_script`（去掉该节点后全图无环）。守卫失败时列出参与环的模块集合，不导入任何 `src` 模块，也不依赖游戏或界面。拆分时如遇到下层模块只为几个常量或纯函数反向导入上层，应把这些共用定义下沉为叶子模块，并在原位置保留重导出（re-export），不要新增反向 import 或绕过守卫。
+
+当前由这条规则支撑的叶子模块：
+
+- `src/click_timing.py`：悬停、按住与点击后的等待时长；`src/foreground_click.py` 与 `src/daily_rewards.py` 共用，前台点击不再为三个常量导入日常奖励面板。
+- `src/config_options.py`：游戏启动、自动开始、窗口分辨率与截图隐私的配置项定义；`src/config.py`、`src/quick_launch.py`、`src/auto_start.py`、`src/screenshot_privacy.py` 只引用它，配置项定义不再和整个应用配置绑定。
+- `src/cardgame/shared.py`：红藤卡牌的按钮坐标、轮询/等待常量与纯 OCR 判断（`hand_size`、`confident`、`check_action`、`displayed_price` 等）；`src/cardgame/pilot.py`、`src/cardgame/shop.py` 直接依赖它，`src/cardgame/runner.py` 继续重导出原有名称，旧调用方与测试不受影响。
+- `src/child_session_log.py`：子会话启动器与兼容适配器共用的懒创建日志器；`src/compat/ok_script/child_start.py` 不再为一个日志函数导入会反向安装适配器的 `src/child_session_launch.py`。
+- `src/error_artifacts.py`：错误截图目录名等产物常量，由 `src/error_screenshots.py`、`src/log_export.py` 与 `src/task_failure_diagnostics.py` 共用，截图插件与诊断层不再互相导入。
+- `src/ui_dialogs.py`：模态确认对话框的唯一入口；`src/daily_tasks_page.py`、`src/pending_review_ui.py` 不再为一次确认导入整个窗口补丁层 `src/ui_polish.py`，`ui_polish` 保留同名重导出。
+
+输入释放与窗口探针也不再绕经门面：`src/held_inputs.py`、`src/coffee/adapter.py`、`src/combat_input.py` 直接从 `src/compat/ok_script/forced_release.py` 导入 `force_release_input`，`src/compat/ok_script/cursor_sync.py` 直接从 `src/compat/ok_script/window_probe.py` 导入命中测试；门面 `src/compat/ok_script/__init__.py` 仍对外的兼容导出不变。
+
+抽离后，包含函数内导入的全图只在兼容门面包围的 6 个模块（`src.compat.ok_script` 与其运行控制适配及 `src.focus_pause`、`src.run_controls`、`src.run_coordinator`、`src.run_state_notify`）中成环；去掉门面节点、以及只看模块顶层 import 时均无环。
+
 ## 本地运行
 
 ```powershell
@@ -83,6 +100,8 @@ ok-spa 启动时会于 ok-script 初始化前检查抓屏能力。在 Windows 10
 .\.venv\Scripts\python.exe .agents\skills\ok-script-i18n\scripts\task_i18n_helper.py check --i18n i18n
 .\.venv\Scripts\python.exe -m mkdocs build --strict
 ```
+
+迭代开发时不必每次跑全量：`run_tests.py` 带筛选参数只运行相关测试模块，例如 `run_tests.py HotelEngine`（测试文件名片段）、`run_tests.py tests/TestHotel.py`、`run_tests.py src/hotel/engine.py`（测试文件 import 或直接提到该模块的用例）或 `run_tests.py --changed`（按 git 改动映射）；加 `--list` 只打印会运行哪些文件。选择器没有匹配到任何测试时以退出码 2 报错。源码匹配不做传递闭包，改公共基础模块或跨模块重构时仍应跑全量；提交或开 PR 前运行上面的三项或 `tools/check.py`，CI 也始终跑全量。
 
 `tools/check.py` 会一起执行上述检查。GitHub Actions 的 `Tests` 工作流在相关路径的 push/PR 上执行同样的三项检查（带并发取消与 25 分钟超时），`Build` 工作流在打包前也会运行 i18n 与严格文档检查；发布校验 `tools/verify_release.py` 在 Windows 上还会读取全量包内原生启动器 `pyappify-launcher.exe` 的 UAC 清单，要求 `requireAdministrator` 且 `uiAccess=false`，只读解析资源、不执行 EXE。测试必须可以离线运行：
 
@@ -269,6 +288,14 @@ ok-script 3.0.31 没有公开的子会话扩展点，`src/child_session_python.p
 | `src/update_mirror.py::install_update_mirror()`：`package_update._open`、`package_range.RemoteFile._open`、`package_update._ordered_sources`（并读取 `package_update._cdk` 与 `SOURCE_*` 常量） | 1.0.30 没有镜像或路由扩展点：`package_update._open` 直接调用 `urllib.request.urlopen`，`RemoteFile._open` 优先复用缓存的重定向签名 CDN 地址，两者都不经过可配置的 URL 重写；`_ordered_sources(app_dir, sources)` 只按 `PYAPPIFY_UPDATE_SOURCE` 或 `update-settings.json` 的 `source` 手动选择排序，不读取 CDK，而 `_sources` 会把保存了 `mirrorchyan_rid` 的源追加进候选，无 CDK 时仍会查询并尝试 MirrorChyan（实测无手动选择时返回 `['github','mirrorchyan','http']`）。ok-spa 需要“有 CDK 时 MirrorChyan 优先、失败回退 GitHub；无 CDK 时只走 GitHub（可经自定义镜像）”。 | 仅应用内更新的版本索引与包下载路由（全量、增量补丁与分段读取）；不改变下载后的 SHA-256、基础文件校验和补丁回退逻辑，不改变安装与发布流程。 | 未提交；自动选源与自定义 GitHub 镜像属于 ok-spa 产品策略，pyappify 1.0.30 无公共路由扩展点，本仓库未接入 pyappify 的上游 issue 跟踪。 | pyappify 提供公共的更新源排序与 HTTP 请求/镜像扩展点后，删除对应替换。 |
 | `src/update_versions.py::install_update_versions()`：`versions.is_greater_version`、`versions.sort_version_tags`，并同步 `pyappify` 与 `package_update` 中的同名绑定（读取 `versions.version_tag_key`、`package_update._relation`、`_entries`） | 1.0.30 的比较与排序只理解旧式带分隔符的 `vX.Y.Z-beta.N` 测试版标签；ok-spa 的 `v0.15beta1` 是追加式标签。实测原版 `is_greater_version('v0.15beta1','v0.15')` 与反向均为 `False`；`sort_version_tags(['v0.15','v0.15beta2','v0.15beta10','v0.15beta1','v0.16','notes'])` 返回 `['v0.16','v0.15','v0.15beta10','v0.15beta2','v0.15beta1']`，稳定版排在测试版前；`version_tag_key('v0.15beta1')=(0,15,0,0,2,1,'')` 被当成旧式 beta，与 `v0.15` 的 `(0,15,0,0,5,-1,'')` 关系相反。客户端需把 `v0.15beta1` 识别为 `v0.15` 之后、`v0.16` 之前的更新并正确排序。 | 仅更新卡片的版本关系判定、版本列表与更新说明排序；不生成或改写标签，不改变发布流程，测试版是否展示仍由未改动的 `is_release_version` 与 GitHub Pre-release 标记控制。 | 未提交；追加式 beta 版本号是 ok-spa 既有发布约定，上游没有对应格式，本仓库未接入 pyappify 的上游 issue 跟踪，先在本表记录。 | pyappify 原生支持 `vX.YbetaN` 的比较与排序后删除。 |
 | `src/dev_update_source.py::install_dev_update_source(rid)`：`pyappify.get_update_sources`、`set_update_source`、`set_mirrorchyan_cdk`、`set_mirrorchyan_rid`、`check_mirrorchyan_cdk`、`get_version_list`；`ok.ui.qt.about.MirrorChyan.setup_mirrorchyan` 与 `AboutTab.setup_mirrorchyan`（消费 `package_update._mirrorchyan_query`、`_note_lines`、`_entries`、`_process._raise_if_exit_requested` 与 `MIRRORCHYAN_*` 常量） | 1.0.30 的更新源读写绑定到安装包目录与 `update-settings.json` 的手动 `source`，`get_version_list` 依赖打包清单；`check_mirrorchyan_cdk(rid=...)` 构造的查询不含 `os`，MirrorChyan 对缺少 `os` 的探测返回 8001，而且读取的是打包版本而非当前源码版本；`ok.ui.qt.about.MirrorChyan` 在源码模式下由 `is_pyappify_disabled()` 隐藏。ok-spa 源码运行需要同一套自动更新源检查体验，同时不伪装成已安装包、不替换 `update_to_version`，因此仅在 `pyappify.is_package_install()` 为假时替换这些入口：使用与 `pyappify.yml` 一致的 `rid: yiboTvT_ok-spa`、`os: win` 与不带 CDK 的版本查询，CDK 独立保存在 `configs/dev_update_source.json`。 | 仅源码 checkout 的更新源检查与 CDK 校验/保存界面；发布版（`is_package_install()` 为真）不安装；不改变 Git 更新流程，不下载或应用发布包。 | 未提交；绕过 UI 源码门禁是 ok-spa 开发体验需求，发布包行为不受影响，pyappify 未提供源码模式更新源扩展点，本仓库未接入其上游 issue 跟踪，以本表记录。 | pyappify 或 ok-script 提供官方源码模式的更新源检查扩展点后删除。 |
+
+## PR 的 AI 初审
+
+`.github/workflows/pr_agent_first_pass.yml` 用 [The-PR-Agent/pr-agent](https://github.com/The-PR-Agent/pr-agent)（钉在 v0.51.0 的提交）在每次向 PR 推送新提交时跑一遍浅层初审。它只维护一条汇总评论：不投 approve / request-changes，不刷行内评论，也不改 PR 分支。工作流用 `pull_request_target` 读取仓库 Secret，但没有 checkout，PR-Agent 只通过 GitHub API 读 diff，不会执行 PR 里的代码。草稿和机器人推送会跳过，同一 PR 的新推送会取消上一轮还没跑完的初审。
+
+
+公开仓库上 GitHub 默认会拦截 `pull_request_target`：仓库需要在 Settings → Actions → Policies 配置一条生效中的 Actions policy，只对 `.github/workflows/pr_agent_first_pass.yml` 允许 `pull_request_target` 事件（本仓库已配置）；缺少这条策略时运行会在启动前以 `startup_failure` 失败，不会创建 job，也不会留下评论。Fork 后自建仓库或重命名该工作流时同样需要更新这条策略。
+工作流按 OpenAI 兼容协议调用蚂蚁数科 MaaS 端点（`https://maas-api.antdigital.com/v1`）上的 `deepseek-v4.1-flash-1214` 模型；需要在仓库 Settings → Secrets and variables → Actions 配置 `ANT_MAAS_API_KEY`，未配置时工作流只给一条警告并跳过，不会失败。正式结论仍由维护者（或定时深审任务）给出；深审前先读这条初审评论，避免重复它已指出的问题。换模型、换端点或改初审提示词时改工作流里的 `CONFIG__MODEL`、`OPENAI__API_BASE`、`PR_REVIEWER__EXTRA_INSTRUCTIONS` 等环境变量；端点、密钥等主机配置以及环境变量优先级都高于 PR 分支里的 `.pr_agent.toml`，不要靠提交配置文件来调。初审评论整体使用简体中文：工作流设置 `CONFIG__RESPONSE_LANGUAGE=zh-CN`，模型输出与 PR-Agent 固定文案（标签、状态行、已解决条目等）都走中文，标题由 `PR_REVIEWER__REVIEW_HEADING` 指定；改回英文只需把前者改回 `en-US`。无论模型怎么回，初审都只给建议，正式结论仍由维护者给出。
 
 ## 提交前检查
 

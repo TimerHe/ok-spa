@@ -37,6 +37,8 @@ import threading
 import time
 import traceback
 
+from src.child_session_log import _get_logger
+
 STATUS_FILE_NAME = 'child_session_launch.json'
 LOG_FILE_NAME = 'child_session_launch.log'
 CANCEL_FILE_NAME = 'child_session_launch.cancel'
@@ -51,21 +53,6 @@ GAME_START_TIMEOUT = 30 * 60.0
 PROGRESS_INTERVAL = 5.0
 
 TERMINAL_HELPER_STATES = ('failed', 'cancelled')
-
-_logger = None
-_logger_lock = threading.Lock()
-
-
-def _get_logger():
-    """The ok-script logger, created lazily so the helper can redirect stdout first."""
-    global _logger
-    if _logger is None:
-        with _logger_lock:
-            if _logger is None:
-                from ok.util.logger import Logger
-
-                _logger = Logger.get_logger(__name__)
-    return _logger
 
 
 # ---------------------------------------------------------------------------

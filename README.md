@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">ok-spa</h1>
 
-<p align="center">QQ 开发群 <a href="https://qm.qq.com/q/y2ywxNbINq"><strong>1140933253</strong></a></p>
+<p align="center">QQ 交流群 <a href="https://qm.qq.com/q/gkZUCKG3x6"><strong>230128311</strong></a></p>
 
 <p align="center"><strong>《白银之城》Windows 桌面自动化助手</strong></p>
 
@@ -96,7 +96,7 @@ ok-spa 将游戏中的重复操作整理成可以随时暂停和停止的任务�
 
 ## 问题与反馈
 
-遇到问题或有功能建议，可以通过 [GitHub Issues](https://github.com/yiboTvT/ok-spa/issues) 或 [QQ 开发群 1140933253](https://qm.qq.com/q/y2ywxNbINq) 反馈。提交问题时请说明 ok-spa 版本、Windows 版本、游戏分辨率、任务名称和复现步骤，并附上 `logs/` 目录中的相关日志，或在日志页直接导出日志压缩包：任务异常停止、部分完成或受阻时，会自动把当时的游戏画面保存到 `screenshots/error/`，图上带错误横幅和最近点击／模板命中框的编号标记，并附同名 JSON 说明；导出日志时这些诊断截图和说明会一并打包，同时附带运行环境、采集健康统计和脱敏后的配置副本（脱敏不保证完整，分享前请人工检查）。截图请遮挡 UID、角色名和个人路径。
+遇到问题或有功能建议，可以通过 [GitHub Issues](https://github.com/yiboTvT/ok-spa/issues) 或 [QQ 交流群 230128311](https://qm.qq.com/q/gkZUCKG3x6) 反馈。提交问题时请说明 ok-spa 版本、Windows 版本、游戏分辨率、任务名称和复现步骤，并附上 `logs/` 目录中的相关日志，或在日志页直接导出日志压缩包：任务异常停止、部分完成或受阻时，会自动把当时的游戏画面保存到 `screenshots/error/`，图上带错误横幅和最近点击／模板命中框的编号标记，并附同名 JSON 说明；导出日志时这些诊断截图和说明会一并打包，同时附带运行环境、采集健康统计和脱敏后的配置副本（脱敏不保证完整，分享前请人工检查）。截图请遮挡 UID、角色名和个人路径。
 
 参与代码、文档或测试贡献前，请先阅读[贡献指南](CONTRIBUTING.md)。
 

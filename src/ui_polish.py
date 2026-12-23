@@ -264,11 +264,7 @@ def _tr(zh: str, en: str) -> str:
     return tr(zh, en)
 
 
-def _confirm_dialog(parent, title: str, message: str, ok_text: str) -> bool:
-    """Single seam for the modal confirmation (also easy to stub in tests)."""
-    from ok.ui.qt.kit.dialogs import confirm
-
-    return confirm(parent, title, message, ok_text=ok_text, danger=True)
+from src.ui_dialogs import confirm_dialog as _confirm_dialog  # noqa: E402  (keeps the old patch point)
 
 
 def _tone_key(task) -> str:

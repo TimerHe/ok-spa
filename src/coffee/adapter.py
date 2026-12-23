@@ -21,7 +21,7 @@ from src.frame_geometry import (
     client_area,
     resize_reference,
 )
-from src.compat.ok_script import force_release_input
+from src.compat.ok_script.forced_release import force_release_input
 from src.held_inputs import mark_released, register_pause_listener
 from src.task_control import is_task_cancel
 

@@ -336,6 +336,35 @@ class CampaignSafetyTests(RunnerTestBase):
             self.new_runner().run()
         self.assertEqual(len(self.s.clicks), 1)
 
+    def test_character_selection_uses_continue_game_before_win_labels(self):
+        selection = page([
+            L("红藤秘弈", 145, 49),
+            L("关卡选择", 159, 76),
+            L("难度VII", 1492, 157),
+            L("红藤尽头", 1769, 157),
+            L("竞秘奖励", 1510, 781),
+            L("结算", 1556, 989),
+            L("继续游戏", 1776, 989),
+        ])
+        selection["on_click"] = click_transition(
+            page([L("准备出牌", 960, 500)]), expected=(1776.0, 989.0))
+        self.s.set_page(selection)
+        r = self.new_runner(mode="campaign")
+        state = {"last": None, "losses": 0, "tried": False}
+        self.assertIsNone(r._campaign_body(state))
+        self.assertEqual(self.s.clicks, [(1776.0, 989.0, 0.0)])
+        self.assertEqual(self.s.unexpected, [])
+
+    def test_character_selection_waiting_for_continue_does_not_click_win_labels(self):
+        self.s.set_page([
+            L("关卡选择", 159, 76), L("红藤尽头", 1769, 157),
+            L("结算", 1556, 989),
+        ])
+        r = self.new_runner(mode="campaign")
+        with self.assertRaisesRegex(CardGameExit, "选关界面未识别继续游戏"):
+            r._campaign_body({"last": None, "losses": 0, "tried": False})
+        self.assertEqual(self.s.clicks, [])
+
     def test_rewards_false_skips_claim_and_single_ends_after_skip(self):
         self.s.set_page([L("领取奖励", 840, 760), L("跳过", 706, 989)],
                         click_transition(page([L("重新挑战"), L("退出")])))
@@ -804,6 +833,51 @@ class PilotInvariantTests(RunnerTestBase):
         self.assertEqual(r.run(), "idle")
         self.assertEqual(self.s.clicks, [])
         self.assertEqual(self.s.sleeps, [])
+
+    def test_pilot_click_dismisses_victory_reward_before_returning_to_campaign(self):
+        summary = page([
+            L("竞秘成功", 960, 250), L("领取奖励", 840, 760),
+            L("跳过", 706, 989),
+        ])
+        reward = page([
+            L("[秘密线索]获得", 960, 200), L("竞秘成功", 960, 250),
+            L("胜利奖励", 960, 300), L("剩余出牌次数", 960, 350),
+            L("回合1/14", 960, 400), L("点击空白处继续", 960, 500),
+        ], click_transition(summary, expected=(960.0, 250.0)))
+        self.s.set_page(reward)
+        r = self.new_runner(mode="pilot", pilot_idle_timeout=2.0)
+        r.st["cur_round"] = "1/14"
+
+        self.assertEqual(r._pilot_run(), "idle")
+
+        self.assertEqual(self.s.clicks, [(960.0, 250.0, 0.2)])
+        self.assertEqual(self.s.texts().count("交回推关流程"), 1)
+        self.assertEqual(self.s.texts().count("胜利 1/14"), 1)
+        self.assertEqual(self.s.clock, 0.44)
+
+    def test_pilot_recognizes_victory_reward_when_some_labels_are_missing(self):
+        for label, lines in (
+            ("剩余次数未识别", [
+                L("[秘密线索]获得"), L("竞秘成功"), L("胜利奖励"),
+                L("回合1/14"), L("点击空白处继续"),
+            ]),
+            ("奖励标题未识别", [
+                L("竞秘成功"), L("回合2/14"), L("点击空白处继续"),
+            ]),
+        ):
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
+                session = FakeSession(state_dir=tmp)
+                summary = page([L("竞秘成功"), L("领取奖励", 840, 760)])
+                session.set_page(page(
+                    lines,
+                    click_transition(summary, expected=(960.0, 250.0)),
+                ))
+                runner_under_test = CardGameRunner(
+                    session, mode="pilot", pilot_idle_timeout=2.0,
+                )
+                self.assertEqual(runner_under_test._pilot_run(), "idle")
+                self.assertEqual(session.clicks, [(960.0, 250.0, 0.2)])
+                self.assertEqual(session.texts().count("交回推关流程"), 1)
 
     def test_pilot_unknown_page_times_out_without_clicks(self):
         self.s.set_page([L("未知界面", 500, 500)])

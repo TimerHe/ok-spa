@@ -42,6 +42,8 @@
 .\.venv\Scripts\python.exe tools\check.py
 ```
 
+迭代开发时可以用 `run_tests.py` 加筛选参数只跑相关用例（例如 `run_tests.py HotelEngine`、`run_tests.py src/hotel/engine.py`、`run_tests.py --changed`，`--list` 仅列出会运行的文件），提交前再跑上面的全量检查。
+
 提交前请按改动范围如实运行相关检查：
 
 - **自动化测试**：单元测试必须离线运行，使用 `tests/images/` 下的真实截图配合 mock；不要在 unittest 中向真实游戏发送键鼠输入。

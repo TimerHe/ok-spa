@@ -9,7 +9,7 @@ from PIL import Image, ImageOps
 try:  # imported as ``src.cardgame.shop``
     from . import advise, market, name_check
     from .errors import CardGameExit
-    from .runner import (
+    from .shared import (
         SHOP_NEXT,
         SHOP_REROLL,
         _SHOP_CLICK_SETTLE,
@@ -21,7 +21,7 @@ except ImportError:  # pragma: no cover - direct script-style import
     import market  # type: ignore
     import name_check  # type: ignore
     from errors import CardGameExit  # type: ignore
-    from runner import (  # type: ignore
+    from shared import (  # type: ignore
         SHOP_NEXT,
         SHOP_REROLL,
         _SHOP_CLICK_SETTLE,

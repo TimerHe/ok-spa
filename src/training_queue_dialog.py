@@ -227,6 +227,7 @@ class TrainingQueueDialog(QDialog):
 
     def __init__(self, parent=None, *, items=(), invalid: bool = False, policy=None):
         super().__init__(parent)
+        theme.install(self)
         self.setObjectName("trainingQueueDialog")
         self.setWindowTitle(_tr("编辑历练队列", "Edit training queue"))
         self.resize(840, 560)

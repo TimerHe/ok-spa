@@ -37,11 +37,11 @@ from ok.core.screenshot import Screenshot, get_folder_size, remove_old_files, sc
 from ok.util.file import clear_folder
 
 from src.diagnostic_log import record_diagnostic
+from src.error_artifacts import ERROR_SCREENSHOT_SUBDIR
 from src.event_log import record_event
 
 logger = Logger.get_logger(__name__)
 
-ERROR_SCREENSHOT_SUBDIR = "error"
 # Enough history for weeks of occasional failures; older files are pruned so a
 # repeating failure cannot fill the disk.  Export only takes the newest few.
 ERROR_SCREENSHOT_KEEP = 40

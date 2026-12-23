@@ -29,7 +29,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from src.daily_rewards_reader import normalize_frame
 from src.diagnostic_log import record_diagnostic
-from src.error_screenshots import ERROR_SCREENSHOT_SUBDIR
+from src.error_artifacts import ERROR_SCREENSHOT_SUBDIR
 from src.screenshot_diagnostic import DEFAULT_MASKS, mask_private, parse_region
 
 

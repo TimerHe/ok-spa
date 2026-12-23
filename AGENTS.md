@@ -43,13 +43,21 @@
 
 ## 检查与提交
 
+迭代时只跑相关用例（通常几秒），不要每次改动都全量；提交 / 开 PR 前再跑一次全量门禁：
+
 ```powershell
-.\.venv\Scripts\python.exe run_tests.py
-.\.venv\Scripts\python.exe .agents\skills\ok-script-i18n\scripts\task_i18n_helper.py check --i18n i18n
-.\.venv\Scripts\python.exe -m mkdocs build --strict
+# 迭代：按测试文件名片段、测试文件、源码模块或工作区改动筛选
+.\.venv\Scripts\python.exe run_tests.py HotelEngine
+.\.venv\Scripts\python.exe run_tests.py tests\TestHotel.py
+.\.venv\Scripts\python.exe run_tests.py src\hotel\engine.py
+.\.venv\Scripts\python.exe run_tests.py --changed
+.\.venv\Scripts\python.exe run_tests.py --list Hotel   # 只列出会跑哪些文件
+
+# 提交前门禁：全量测试 + i18n 校验 + 严格文档构建
+.\.venv\Scripts\python.exe tools\check.py
 ```
 
-`tools/check.py` 会把上述检查一起跑。提交前检查 `git status`，不要提交 `.venv/`、`cache/`、`logs/`、`screenshots/`、`site/`、`configs/` 等运行产物。许可证 AGPL-3.0-or-later 已写入 `LICENSE`。远端 GitHub 访问受限时可使用 `gh api` 上传；不要伪造版本号或发布 tag。
+`run_tests.py` 无参数仍是全量测试；带筛选参数时只跑选中的测试模块，选择器没匹配到任何测试会以退出码 2 报错，不会静默通过。源码路径按“测试文件是否 import 或直接提到这个模块”匹配，不做传递闭包；改公共基础模块（如 `src/compat/ok_script`、`src/config.py`、`src/click_timing.py`）或跨模块重构时直接跑全量。`tools/check.py` 依次跑全量测试、i18n 校验和 `mkdocs build --strict`。提交前检查 `git status`，不要提交 `.venv/`、`cache/`、`logs/`、`screenshots/`、`site/`、`configs/` 等运行产物。许可证 AGPL-3.0-or-later 已写入 `LICENSE`。远端 GitHub 访问受限时可使用 `gh api` 上传；不要伪造版本号或发布 tag。
 
 ## 发布与更新（基础功能现状）
 
