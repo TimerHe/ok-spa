@@ -1,9 +1,10 @@
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from src.claim_budget import ClaimBudget, valid_limit
+from src.claim_budget import ClaimBudget, SingleClaimView, valid_limit
 from src.pending_charges import PendingChargeLedger
 from src.cardgame.runner import CardGameRunner, CardGameExit
 from tests.TestCardGameRunner import FakeSession, L, click_transition, page
@@ -99,17 +100,40 @@ class TestClaimBudget(unittest.TestCase):
                 else:
                     session.click.assert_not_called()
 
-    def test_crash_between_input_and_mark_blocks_restart(self):
+    def test_mark_failure_before_input_does_not_click_and_withdraws_record(self):
         click = Mock()
         with patch.object(self.ledger, "mark_dispatched", side_effect=OSError("disk full")):
-            with self.assertRaisesRegex(RuntimeError, "待核"):
+            with self.assertRaisesRegex(RuntimeError, "未发送点击"):
                 self.budget.dispatch(click, kind="coffee")
-        click.assert_called_once()
+        click.assert_not_called()
+        # Nothing was sent: the prepared record is withdrawn (kept in the
+        # archive) and the attempt does not count against the limit.
+        self.assertIsNone(self.budget.pending)
+        self.assertEqual((self.budget.remaining, self.budget.confirmed), (1, 0))
+        snapshot = PendingChargeLedger(self.path).snapshot()
+        self.assertEqual(snapshot.pending, ())
+        self.assertFalse(snapshot.blocked)
+        self.assertEqual(snapshot.archives[0]["resolution"], "withdrawn_before_send")
+        self.assertEqual(snapshot.archives[0]["detail"], {"limit": 1, "attempt": 1})
+        ClaimBudget("Coffee", 1, RuntimeError, PendingChargeLedger(self.path), group="coffee").preflight()
+        click2 = Mock()
+        self.budget.dispatch(click2, kind="coffee")
+        click2.assert_called_once()
+        self.assertEqual(self.budget.remaining, 0)
+
+    def test_mark_failure_that_cannot_withdraw_keeps_record_pending(self):
+        from src.pending_charges import PendingChargeError
+        with patch.object(self.ledger, "mark_dispatched", side_effect=OSError("disk full")), \
+                patch.object(self.ledger, "withdraw", side_effect=PendingChargeError("still broken")):
+            with self.assertRaisesRegex(RuntimeError, "待核"):
+                self.budget.dispatch(Mock(), kind="coffee")
+        self.assertEqual(self.budget.pending, "charge-0001")
+        self.assertEqual(self.budget.remaining, 1)
         pending = PendingChargeLedger(self.path).pending_records()[0]
         self.assertEqual(pending["phase"], "prepared")
-        self.assertEqual(pending["detail"], {"limit": 1, "attempt": 1})
+        self.assertTrue(PendingChargeLedger(self.path).snapshot().blocked)
         with self.assertRaisesRegex(RuntimeError, "待核"):
-            ClaimBudget("Coffee", 1, RuntimeError, PendingChargeLedger(self.path)).preflight()
+            ClaimBudget("Coffee", 1, RuntimeError, PendingChargeLedger(self.path), group="coffee").preflight()
 
     def test_receipt_save_failure_does_not_replenish_or_continue(self):
         self.budget.dispatch(Mock())
@@ -136,20 +160,45 @@ class TestClaimBudget(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             other.dispatch(lambda: self.fail())
 
-    def test_preflight_blocks_both_tasks_before_navigation(self):
+    def test_preflight_blocks_only_the_same_risk_group_before_navigation(self):
         from src.tasks.AutoCardGameTask import AutoCardGameTask
         from src.tasks.AutoCoffeeTask import AutoCoffeeTask
 
-        self.ledger.begin("training")
-        for cls in (AutoCoffeeTask, AutoCardGameTask):
+        def run_task(cls):
             task = cls(Mock(), None)
             task.config = {**task.default_config, "Reward Claim Limit": 1, "Claim Rewards": True}
             task.log_warning = Mock()
             with (patch("src.claim_budget.default_ledger", return_value=self.ledger),
                   patch(f"src.tasks.{cls.__name__}.ensure_ready") as navigate):
-                self.assertFalse(task.run())
-                navigate.assert_not_called()
-        ClaimBudget("Redvine", 0, RuntimeError, self.ledger).preflight()
+                result = task.run()
+            return result, navigate
+
+        # A pending coffee record blocks coffee only.
+        coffee = self.ledger.begin("coffee", task="AutoCoffeeTask")
+        result, navigate = run_task(AutoCoffeeTask)
+        self.assertFalse(result)
+        navigate.assert_not_called()
+        ClaimBudget("Redvine", 1, RuntimeError, self.ledger, group="red_vine").preflight()
+        self.ledger.archive_manually(coffee["id"])
+
+        # A pending red_vine record blocks the card game only.
+        red_vine = self.ledger.begin("red_vine", task="AutoCardGameTask")
+        result, navigate = run_task(AutoCardGameTask)
+        self.assertFalse(result)
+        navigate.assert_not_called()
+        ClaimBudget("Coffee", 1, RuntimeError, self.ledger, group="coffee").preflight()
+        ClaimBudget("Redvine", 0, RuntimeError, self.ledger, group="red_vine").preflight()
+        self.ledger.archive_manually(red_vine["id"])
+
+        # A record without a group (written before grouped ledgers) blocks all groups.
+        self.ledger.begin("training", task="auto_training")
+        raw = json.loads(self.path.read_text(encoding="utf-8"))
+        for record in raw["pending"]:
+            record.pop("group", None)
+        self.path.write_text(json.dumps(raw), encoding="utf-8")
+        for name, group in (("Coffee", "coffee"), ("Redvine", "red_vine")):
+            with self.assertRaises(RuntimeError):
+                ClaimBudget(name, 1, RuntimeError, PendingChargeLedger(self.path), group=group).preflight()
 
     def test_peak_and_fast_stop_before_rechallenge(self):
         from src.coffee.engine import CoffeeEngine, CoffeeExit
@@ -205,3 +254,83 @@ class TestClaimBudget(unittest.TestCase):
                     runner.run()
             self.assertEqual(self.ledger.snapshot().blocked, not received)
             self.assertEqual(len(session.clicks), 1)
+
+
+class TestSingleClaimView(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name) / "pending.json"
+        self.ledger = PendingChargeLedger(self.path)
+        self.budget = ClaimBudget("Coffee", 3, RuntimeError, self.ledger, group="coffee",
+                                  detail={"source": "daily_idle", "run_id": "run-7"})
+
+    def test_one_view_authorises_exactly_one_claim_of_the_cumulative_budget(self):
+        view = SingleClaimView(self.budget)
+        self.assertEqual((view.remaining, view.confirmed, view.pending), (1, 0, None))
+        clicks = []
+        while view.remaining:
+            view.dispatch(lambda: clicks.append("click"), kind="coffee", mode="idle", round=2)
+            self.assertEqual(view.remaining, 0)
+            self.assertEqual(self.budget.remaining, 2)
+            self.assertTrue(self.ledger.snapshot().blocked)
+            view.received()
+        self.assertEqual(len(clicks), 1)
+        self.assertEqual((view.confirmed, self.budget.confirmed), (1, 1))
+        self.assertEqual(self.budget.remaining, 2)
+        self.assertIsNone(view.pending)
+        with self.assertRaisesRegex(RuntimeError, "已使用"):
+            view.dispatch(lambda: clicks.append("again"))
+        self.assertEqual(len(clicks), 1)
+
+    def test_budget_detail_is_merged_with_call_detail(self):
+        view = SingleClaimView(self.budget)
+        view.dispatch(Mock(), kind="coffee", round=2, limit=99, attempt=99)
+        view.received()
+        record = self.ledger.snapshot().archives[0]
+        self.assertEqual(record["detail"], {"source": "daily_idle", "run_id": "run-7",
+                                           "round": 2, "limit": 3, "attempt": 1})
+        self.assertEqual(record["group"], "coffee")
+        self.assertEqual(record["kind"], "coffee")
+        self.assertEqual(self.budget.detail, {"source": "daily_idle", "run_id": "run-7"})
+
+    def test_new_view_is_refused_until_the_previous_claim_is_confirmed(self):
+        view = SingleClaimView(self.budget)
+        view.dispatch(Mock(), kind="coffee")
+        with self.assertRaisesRegex(RuntimeError, "尚未确认"):
+            SingleClaimView(self.budget)
+        self.assertEqual(self.budget.remaining, 2)
+        view.received()
+        second = SingleClaimView(self.budget)
+        self.assertEqual((second.remaining, second.confirmed), (1, 1))
+
+    def test_view_refuses_without_quota_and_before_use(self):
+        with self.assertRaisesRegex(RuntimeError, "尚未使用"):
+            SingleClaimView(self.budget).received()
+        budget = ClaimBudget("Coffee", 1, RuntimeError, self.ledger, group="coffee")
+        view = SingleClaimView(budget)
+        view.dispatch(Mock(), kind="coffee")
+        view.received()
+        with self.assertRaisesRegex(RuntimeError, "次数已用完"):
+            SingleClaimView(budget)
+
+    def test_coffee_engine_ends_after_one_claim_through_view(self):
+        from src.coffee.engine import CoffeeEngine, _RunState
+
+        session = Mock()
+        engine = CoffeeEngine(session)
+        view = SingleClaimView(self.budget)
+        engine.claim_budget = view
+        engine._save = Mock()
+        engine._screen = Mock()
+        state = _RunState(peak=False, fast=False, stage="play", target=2)
+        engine._match = lambda _, key: float(key in ("claim", "cost"))
+        engine._handle_daily_claim(state, lambda: 0)
+        self.assertEqual(view.remaining, 0)
+        self.assertTrue(self.ledger.snapshot().blocked)
+        engine._match = lambda _, key: float(key in ("exit", "again"))
+        self.assertTrue(engine._handle_daily_claim(state, lambda: 1))
+        session.click.assert_called_once_with(1205, 990)
+        self.assertFalse(self.ledger.snapshot().blocked)
+        self.assertEqual((self.budget.remaining, self.budget.confirmed), (2, 1))
+        self.assertEqual(self.ledger.snapshot().confirmed_count("coffee"), 1)

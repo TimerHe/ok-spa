@@ -193,7 +193,7 @@ UID 遮挡框按 16:9 实机截图标定，只覆盖左下角 UID 文本及其�
 | --- | --- |
 | `configs/` | 应用设置、任务开关和进度等数据 |
 | `configs/keybindings.json` | 内置自动化的游戏键位，可在「按键设置」页修改 |
-| `configs/recovery/` | 自动历练的待核扣费与归档记录；损坏时同目录保留 `pending_charges.corrupt.json`，详见[待核扣费记录](daily.md#pending-charges) |
+| `configs/recovery/` | 自动历练、咖啡工坊、红藤卡牌和日常各领取步骤共用的待核扣费与归档记录；损坏时同目录保留 `pending_charges.corrupt.json`，详见[待核扣费记录](daily.md#pending-charges) |
 | `ok_templates/` | 模板图片、标注和模板分组 |
 | `reports/daily/` | 「日常任务」页的运行报告（启用并实际执行历练时包含该步结果），保留最近 30 份 |
 | `reports/daily/diagnostics/` | 日常奖励、可选章节或自动历练失败时尝试保存的脱敏诊断图片（PNG）与同名说明（JSON），详见[运行报告](daily.md#run-reports) |
@@ -202,6 +202,6 @@ UID 遮挡框按 16:9 实机截图标定，只覆盖左下角 UID 文本及其�
 | `screenshots/` | 任务停止或需要人工判断时留下的诊断截图（如有）；其中 `screenshots/error/` 保存失败、部分完成或受阻时的带标记截图及其同名 JSON 说明 |
 | `logs/` | 运行日志、诊断记录（`ok-spa-diagnostics.jsonl`、`ok-spa-events.jsonl`）和开发调试信息 |
 
-多数领取类任务不会在 `configs/` 下写入跨运行的领取记录；如果某次运行提示[领取结果未确认](estate.md#claim-unconfirmed)，请先核对游戏内余额和奖励，再决定是否重新运行。自动历练是例外：它在 `configs/recovery/pending_charges.json` 保留待核与已归档的扣费记录，不随任务配置重置，确认与归档方式见[待核扣费记录](daily.md#pending-charges)。`configs/cardgame/` 保存红藤卡牌的任务进度，需要重新开始时请阅读[暂停与重新开始](cardgame.md#pausing-and-restarting)。
+多数领取类任务不会在 `configs/` 下写入跨运行的领取记录；如果某次运行提示[领取结果未确认](estate.md#claim-unconfirmed)，请先核对游戏内余额和奖励，再决定是否重新运行。自动历练、咖啡工坊、红藤卡牌以及日常页的漫游奖励、行令奖励、阶段礼奖励、开幕签到、邮件领取和伙伴赠礼是例外：它们在 `configs/recovery/pending_charges.json` 保留待核与已归档的记录，不随任务配置重置，按类别互相隔离；确认与归档方式见[待核扣费记录](daily.md#pending-charges)。`configs/cardgame/` 保存红藤卡牌的任务进度，需要重新开始时请阅读[暂停与重新开始](cardgame.md#pausing-and-restarting)。
 
 `configs/` 下可能出现 `*.corrupt-<时间>.json`，它们是读取到损坏配置时留下的原文件备份，可能包含个人设置，分享前请先检查。

@@ -171,6 +171,17 @@ class StateOcr:
 
 
 class TestDailyExtrasRunner(unittest.TestCase):
+    def setUp(self):
+        # Never touch the real pending-charge ledger: every runner test gets
+        # its own throw-away ledger file.
+        from src.pending_charges import PendingChargeLedger
+        self._ledger_dir = tempfile.TemporaryDirectory()
+        self.ledger = PendingChargeLedger(Path(self._ledger_dir.name) / "pending_charges.json")
+        patcher = patch("src.daily_rewards.default_ledger", return_value=self.ledger)
+        patcher.start()
+        self.addCleanup(self._ledger_dir.cleanup)
+        self.addCleanup(patcher.stop)
+
     def full_harness(self):
         st = {"screen": "world", "boxes": [], "return_after_got": None}
         ocr = StateOcr(st)

@@ -339,8 +339,20 @@ class TestRewardsReader(unittest.TestCase):
 
 
 class TestRewardsRunner(unittest.TestCase):
-    def runner(self, session, reader=None):
-        return DailyRewardsRunner(session, reader=reader, stability_timeout=0.05, poll=0.001)
+    def setUp(self):
+        # Never touch the real pending-charge ledger: every runner test gets
+        # its own throw-away ledger file.
+        from src.pending_charges import PendingChargeLedger
+        self._ledger_dir = tempfile.TemporaryDirectory()
+        self.ledger = PendingChargeLedger(Path(self._ledger_dir.name) / "pending_charges.json")
+        patcher = patch("src.daily_rewards.default_ledger", return_value=self.ledger)
+        patcher.start()
+        self.addCleanup(self._ledger_dir.cleanup)
+        self.addCleanup(patcher.stop)
+
+    def runner(self, session, reader=None, ledger=None):
+        return DailyRewardsRunner(session, reader=reader, stability_timeout=0.05, poll=0.001,
+                                  ledger=ledger or self.ledger)
 
     def test_full_flow_claims_only_confirmed_free_rewards(self):
         frames = {

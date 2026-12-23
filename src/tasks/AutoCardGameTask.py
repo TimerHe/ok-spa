@@ -97,7 +97,8 @@ class AutoCardGameTask(ForegroundGuard, MyBaseTask):
         session = CardSession(self)
         budget = None
         try:
-            budget = ClaimBudget(self.name, limit if rewards else 0, CardGameExit)
+            budget = ClaimBudget(self.name, limit if rewards else 0, CardGameExit,
+                                 group="red_vine")
             budget.preflight()
             ensure_ready("vine", session)
             options = {}
