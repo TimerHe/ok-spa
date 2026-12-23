@@ -24,8 +24,6 @@ from src.hotel.vision import (
     door_direction,
     door_target,
     entry_action,
-    event_door_target,
-    grapple_prompt,
     registration_action,
     room_evidence,
     room_level,
@@ -62,10 +60,6 @@ MAX_BONUS_CLICKS = 3
 MAX_SETTLEMENT_PRESSES = 3
 MAX_EXIT_CLICKS = 3
 MAX_SHOP_EXITS = 3
-# Grapple-hook ("F 钩索") and random-event doors take priority over battle
-# doors.  Bound the number of F presses per room so a stuck prompt cannot loop
-# forever; a room change resets the latch.
-MAX_GRAPPLE_PRESSES = 3
 HOME_CONFIRM_FRAMES = 2
 TEAM_SETUP_TIMEOUT_SECONDS = 4.0
 LEVEL_SWITCH_TIMEOUT_SECONDS = 6.0
@@ -244,9 +238,6 @@ class HotelEngine:
         self._approach_started_at = None
         self._approach_room = None
         self._approach_supply = False
-        self._approach_event = False
-        self._grapple_at = None
-        self._grapple_presses = 0
         self._approach_blind_walks = 0
         self._approach_backing = False
         self._approach_back_side = APPROACH_BACK_SIDES[0]
@@ -257,8 +248,6 @@ class HotelEngine:
         self._shop_visited_at = None
         self._shop_seen_room = None
         self._shop_seen_at = None
-        self._event_seen_room = None
-        self._event_seen_at = None
         self._hourglass_room = None
         self._hourglass_since = None
         self._hourglass_walk_attempts = 0
@@ -416,12 +405,6 @@ class HotelEngine:
                 self._shop_visited_room = self.last_progress
                 self._shop_visited_at = now
                 self._shop_scan_started_at = None
-            elif action.label == "使用钩索前往随机事件门":
-                self._grapple_at = now
-                self._grapple_presses += 1
-                self._approach_started_at = None
-                self._approach_room = None
-                self._approach_event = False
         self._pending_card_title = None
         # Searching for a door must not consume the action budget: rooms may
         # need more than a few full-width sweeps before a door label is seen.
@@ -516,13 +499,6 @@ class HotelEngine:
                 ):
                     self._walk_stop_frame = frame
                     return ("start", None)
-                # Stop walking as soon as the "F 钩索" grapple prompt appears:
-                # continuing to hold W walks straight past the door and loses
-                # the prompt, which is what caused the run to stop on a door it
-                # could no longer recognise.  Release W so the next action can
-                # press F while the prompt is still in view.
-                if not final and grapple_prompt(view) is not None:
-                    return ("lost", None)
                 if back:
                     # Stop reversing as soon as the chosen battle door's badge
                     # or icon is back in view; the next action resumes walking.
@@ -546,11 +522,8 @@ class HotelEngine:
                     # the next action can turn back onto it.  A target to the
                     # right of the aim point may be another battle door left
                     # over after the chosen badge faded; never chase it.
-                    target = (
-                        event_door_target(view) if self._approach_event
-                        else self._visible_battle_target(
-                            view, room, self.clock(),
-                        )
+                    target = self._visible_battle_target(
+                        view, room, self.clock(),
                     )
                     if (
                         target is not None
@@ -625,7 +598,6 @@ class HotelEngine:
         phase = (
             "靠近最终房交互点" if final
             else "靠近补给商店" if self._approach_supply
-            else "靠近随机事件门" if self._approach_event
             else "靠近战斗门"
         )
         self._info("旅馆阶段", phase)
@@ -720,11 +692,6 @@ class HotelEngine:
         self._approach_started_at = None
         self._approach_room = None
         self._approach_supply = False
-        self._approach_event = False
-        # The grapple quota belongs to the room, not to the approach: opening
-        # a battle (which resets the approach) must not hand out a fresh set
-        # of F presses for the same "F 钩索" prompt.  _observe_room() clears
-        # it only once a new room is confirmed.
         self._approach_blind_walks = 0
         self._approach_backing = False
         self._approach_back_side = APPROACH_BACK_SIDES[0]
@@ -753,8 +720,6 @@ class HotelEngine:
                 return True
         if previous is not None and room[0] != previous[0]:
             self._reset_approach()
-            self._grapple_at = None
-            self._grapple_presses = 0
             self._shop_visited_room = None
             self._shop_visited_at = None
             # Remembering that this room had a supply shop must survive
@@ -762,8 +727,6 @@ class HotelEngine:
             # a battle door again), but not a move to the next room.
             self._shop_seen_room = None
             self._shop_seen_at = None
-            self._event_seen_room = None
-            self._event_seen_at = None
         if previous is None:
             # The first confirmed room proves registration completed.  Keep
             # the pre-room click retry timeout from firing after a fight or
@@ -883,35 +846,17 @@ class HotelEngine:
 
     def _door_action(
         self, x: int, *, approaching: bool, supply: bool = False,
-        event: bool = False,
     ) -> HotelAction:
         key, label, step = vision.door_turn(x, self._door_gain)
         if key == "w":
             if supply:
                 label = "继续靠近补给商店"
-            elif event:
-                label = "继续靠近随机事件门"
             elif approaching:
                 label = "继续靠近战斗门"
             return HotelAction("walk", label, key="w")
         if supply:
             label = "对准补给商店"
-        elif event:
-            label = "对准随机事件门"
         return HotelAction("turn", label, key=key, step=step)
-
-    def _grapple_step(self, now: float) -> HotelAction | None:
-        """Press F on a visible "F 钩索" prompt with a bounded latch."""
-        if self._grapple_at is not None and now - self._grapple_at < RETRY_SECONDS:
-            # Give the last press its full response window before deciding
-            # that the prompt is stuck.
-            self._known_wait = True
-            return None
-        if self._grapple_presses >= MAX_GRAPPLE_PRESSES:
-            return HotelAction(
-                "stop", "钩索提示连续按F后仍未进入下一房间，已停止并保留当前画面。",
-            )
-        return HotelAction("press", "使用钩索前往随机事件门", key="f")
 
     @staticmethod
     def _final_target_name(stage: str) -> str:
@@ -1220,12 +1165,6 @@ class HotelEngine:
                     "开始旅馆首领战斗" if final_room else "开始旅馆简化战斗",
                     key="f",
                 )
-            # A grapple-hook ("F 钩索") prompt takes priority over the door
-            # labels: it appears when the door is within grapple range and
-            # pressing F is the only way to reach that door.  Bound the number
-            # of presses per room so a stuck prompt cannot loop forever.
-            if grapple_prompt(view) is not None:
-                return self._grapple_step(now)
             approaching = (
                 self._approach_started_at is not None
                 and self._approach_room == room
@@ -1319,20 +1258,7 @@ class HotelEngine:
                     )
             else:
                 self._prompt_missing_since = None
-            if approaching and self._approach_event:
-                # An event door (with its type written on the door) has been
-                # chosen.  Walk straight toward it until the grapple prompt
-                # appears (handled above with priority) or the room changes.
-                event_target = event_door_target(view)
-                if event_target is not None:
-                    self._learn_door_gain(event_target[0], now)
-                    self._door_x = event_target[0]
-                    self._door_seen_at = now
-                    return self._door_action(
-                        event_target[0], approaching=True, event=True,
-                    )
-                return HotelAction("walk", "继续靠近随机事件门", key="w")
-            elif approaching and not self._approach_supply:
+            if approaching and not self._approach_supply:
                 # A battle door has been chosen and approached.  Do not turn
                 # after another door while walking: a drifting badge used to
                 # make the camera oscillate.  If the chosen icon drifts left
@@ -1375,10 +1301,6 @@ class HotelEngine:
             battle_target, supply_target, battle_labeled = (
                 vision.door_choice_details(view)
             )
-            event_target = event_door_target(view)
-            if event_target is not None:
-                self._event_seen_room = room
-                self._event_seen_at = now
             if supply_target is not None:
                 self._shop_seen_room = room
                 self._shop_seen_at = now
@@ -1393,24 +1315,9 @@ class HotelEngine:
                 # a battle-door approach or restart the 4-second shop scan;
                 # only a real battle-door label may override the scan.
                 battle_target = None
-            if event_target is not None:
-                # Random-event door outranks battle doors: the room's door
-                # text names the door directly (e.g. "随机事件"), and reaching
-                # it uses the grapple hook prompt handled above.
-                target = event_target
-                self._approach_supply = False
-                self._approach_event = True
-                self._shop_scan_started_at = None
-                # Commit the approach immediately, like the supply fallback:
-                # if the door label drops out while turning before the first
-                # W hold, the event-door approach (and its blind-walk
-                # fallback) must still run instead of falling back to a sweep.
-                self._approach_started_at = now
-                self._approach_room = room
-            elif battle_target is not None:
+            if battle_target is not None:
                 target = battle_target
                 self._approach_supply = False
-                self._approach_event = False
                 self._shop_scan_started_at = None
             elif (
                 not approaching
@@ -1443,9 +1350,6 @@ class HotelEngine:
                 if now - self._shop_scan_started_at >= SHOP_SCAN_SECONDS:
                     target = supply_target
                     self._approach_supply = True
-                    # The two approach modes are exclusive; an event-door
-                    # fallback that lost its label must not hijack the walk.
-                    self._approach_event = False
                     # Committing to the shop must make it a real approach even
                     # if the camera turns toward it and the floating label
                     # disappears before the first W hold.
@@ -1460,7 +1364,6 @@ class HotelEngine:
                 self._door_seen_at = now
                 action = self._door_action(
                     x, approaching=approaching, supply=self._approach_supply,
-                    event=self._approach_event,
                 )
                 if self._approach_supply:
                     self._supply_turned = action.kind == "turn"
