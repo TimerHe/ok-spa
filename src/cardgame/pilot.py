@@ -23,6 +23,7 @@ try:  # imported as ``src.cardgame.pilot``
         _UNSURE_READS,
         _campaign_page,
         _ocr_signature,
+        _table_round_start,
         _table_victory_reward,
         _text,
         check_action,
@@ -49,6 +50,7 @@ except ImportError:  # pragma: no cover - direct script-style import
         _UNSURE_READS,
         _campaign_page,
         _ocr_signature,
+        _table_round_start,
         _table_victory_reward,
         _text,
         check_action,
@@ -410,7 +412,7 @@ class CardGamePilot:
                 if not r._shop(ls):
                     return "idle"
                 r._table_click(*SHOP_NEXT, ("下一回合", "桌边服务"), 1.3)
-            elif "回合开始" in t and "对手得分" in t:
+            elif _table_round_start(t):
                 match = re.search(r"回合(\d+/\d+)", t)
                 if match:
                     st["banner"] = match[1]

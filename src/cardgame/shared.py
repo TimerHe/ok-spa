@@ -123,6 +123,17 @@ def _continue_prompt(text):
     return "回合" not in text and ("点击空白处继续" in text or "点击任意处继续" in text)
 
 
+def _table_round_start(text):
+    """Whether OCR shows the in-table round-start screen.
+
+    The table header prints the current difficulty name (``红藤尽头`` at
+    difficulty VII) under the round counter, next to the round-start button
+    and the opponent score.  Campaign pages reuse that difficulty name, so
+    the title alone must not hand the table back to the campaign.
+    """
+    return "回合开始" in text and "对手得分" in text
+
+
 def _campaign_summary(text):
     """Whether OCR shows campaign-owned controls, even with stale table labels.
 
@@ -135,7 +146,7 @@ def _campaign_summary(text):
     """
     labels = set(text.split("|"))
     return (
-        "红藤尽头" in labels
+        ("红藤尽头" in labels and not _table_round_start(text))
         or "结算" in labels
         or ("领取奖励" in labels and ("跳过" in labels or "重新挑战" in labels))
         or ("重新挑战" in labels and "退出" in labels)
@@ -152,6 +163,8 @@ def _table_victory_reward(text):
     """
     if _campaign_summary(text):
         return False
+    if _table_round_start(text):
+        return False
     return (
         "剩余出牌次数" in text
         or ("胜利奖励" in text and "秘密线索" in text)
@@ -167,6 +180,10 @@ def _campaign_page(lines, text):
     # The in-table victory overlay combines these labels with the campaign's
     # "竞秘成功"; it must stay with the pilot so its reward is consumed first.
     if _table_victory_reward(text):
+        return False
+    # The table header repeats the difficulty name; keep the round-start
+    # screen with the pilot so it can click "回合开始".
+    if _table_round_start(text):
         return False
     return (
         any(word in text for word in ("竞秘成功", "竞秘失败", "领取奖励", "重新挑战", "红藤尽头", "结算"))

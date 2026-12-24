@@ -945,6 +945,36 @@ class PilotInvariantTests(RunnerTestBase):
                 self.assertEqual(session.clicks, [(960.0, 250.0, 0.2)])
                 self.assertEqual(session.texts().count("交回推关流程"), 1)
 
+    def test_pilot_clicks_round_start_when_header_shows_red_vine_end_difficulty(self):
+        # Actual OCR logged at 2026-12-24 17:22:40: at difficulty VII the
+        # in-table round-start header prints "红藤尽头" under the round count,
+        # the same difficulty name used by the campaign summary and lobby.
+        # The table screen still shows 回合开始 and 对手得分, so the pilot must
+        # dismiss it instead of handing it back to the campaign as a summary.
+        round_start = page([
+            L("红蔷薇", 1671, 525),
+            L("回合开始", 523, 643),
+            L("对手得分", 1706, 650),
+            L("16000", 2055, 649),
+            L("回合13/20", 519, 715),
+            L("红藤尽头", 520, 772),
+            L("胜利奖励", 1708, 744),
+        ])
+        round_start["on_click"] = click_transition(
+            page([L("准备出牌", 960, 500)]), expected=(960.0, 300.0))
+        self.s.set_page(round_start)
+        r = self.new_runner(mode="pilot", pilot_idle_timeout=2.0)
+        r.st["cur_round"] = "13/20"
+
+        self.assertEqual(r.run(), "idle")
+
+        self.assertEqual(self.s.clicks, [(960.0, 300.0, 0.2)])
+        self.assertEqual(self.s.unexpected, [])
+        self.assertEqual(self.s.texts().count("交回推关流程"), 0)
+        self.assertEqual(self.s.texts().count("胜利 13/20"), 0)
+        self.assertIn("停止，无法确认界面", self.s.texts())
+        self.assertEqual(r.st["banner"], "13/20")
+
     def test_pilot_unknown_page_times_out_without_clicks(self):
         self.s.set_page([L("未知界面", 500, 500)])
         r = self.new_runner(mode="pilot", pilot_idle_timeout=2.0)
