@@ -33,6 +33,7 @@
 
 ## 代码与配置
 
+- **现成成熟项目优先**：如果需求已有成熟、活跃的现成项目、库或工具能满足，优先直接使用，不要自己手搓重复实现；引入前核对许可证兼容性（AGPL-3.0-or-later）、维护状态与项目框架约束，只有在现成方案确实不适用时才自行实现，并在说明中写明原因。
 - **ok-script 框架优先（强制）**：新增或修改任务与功能前，先核对 ok-script 的公共能力（`BaseTask` / `TriggerTask` 生命周期与调度、`TaskExecutor`、任务配置、截图与帧源、OCR、模板匹配、键鼠输入、等待与轮询、停止与焦点处理、通知、日志、i18n、界面扩展点）以及仓库已有公共封装（如 `ForegroundSession`、`src/compat/ok_script`），能在框架内完成的不得在项目里重写。不得在任务或仓库内另起一套与框架并行的调度、轮询、状态机、输入、识别或配置机制，也不得用 monkeypatch、绕过公共接口或直接操作底层设备来规避框架检查。只有经核实公共能力确实无法满足需求时，才允许新增项目级适配：必须在 PR 中列出核实依据（具体框架版本、缺失的公共 API/扩展点或行为限制）与影响范围，优先收敛到 `src/compat/ok_script` 等既有兼容入口并配契约守卫与回归测试。评审时把无依据的重复实现、绕过框架和扩大私有接口依赖视为阻塞问题。
 - 任务：`src/tasks/`，`ok`（`ok-script==3.0.31`，与 `requirements.txt` / `pyproject.toml` 固定版本一致）提供 `BaseTask` / `TriggerTask`；任务配置默认值放任务类 `default_config`，`config_description` 提供中文帮助；名称与配置文案走 gettext（`i18n/zh_CN`、`i18n/en_US` 的 `ok.po`，改完用 polib 重新生成 `ok.mo`，并跑 `.agents/skills/ok-script-i18n/scripts/task_i18n_helper.py check --i18n i18n`）。
 - 注册：手动任务在 `src/config.py` 的 `onetime_tasks`，触发任务在 `trigger_tasks`；`trigger_branch` 用于触发任务列表内的折叠分支（当前「辅助战斗」含自动战斗、自动化解、自动闪避）。框架的 `group_name` 会生成顶层标签，不用于此分支。
