@@ -21,7 +21,11 @@ class NavigationError(RuntimeError):
 
 
 class MultipleMatchesError(NavigationError):
-    """Raised when a unique-template check finds more than one match."""
+    """Raised when a unique-template check finds more than one match.
+
+    Subclasses :class:`NavigationError` so existing callers catching
+    ``NavigationError`` remain compatible.
+    """
 
 
 _TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "assets" / "navigation" / "templates"

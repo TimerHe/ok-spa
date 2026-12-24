@@ -80,8 +80,9 @@ class TestActivityTemplates(unittest.TestCase):
         frame[40:40 + height, 100:100 + width] = patch
         frame[400:400 + height, 900:900 + width] = patch
         hit = activity_nav.make_hit(frame)
-        with self.assertRaises(activity_nav.NavigationError):
+        with self.assertRaises(activity_nav.MultipleMatchesError) as raised:
             hit(key, 80, 25, 1250, 500)
+        self.assertIsInstance(raised.exception, activity_nav.NavigationError)
 
     def test_make_hit_rejects_missing_template_key(self):
         hit = activity_nav.make_hit(np.zeros((1080, 1920, 3), dtype=np.uint8))
