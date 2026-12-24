@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 
 from ok.ui.qt.kit.labels import Label
 from ok.ui.qt.kit.theme import rgba, set_style_property, theme
+from src import gift_plan
 from src.daily_plan import (
     DAILY_STEPS, DEFAULT_PLAN_ORDER, ORDER_KEY, DailyStep,
     migrate_plan, normalize_order, place_step, shift_step, step_reason_key,
@@ -232,7 +233,18 @@ class DailyPlanRow(QFrame):
         layout.setSpacing(8)
         layout.addWidget(self.handle, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(self.switch, 0, Qt.AlignmentFlag.AlignVCenter)
-        layout.addWidget(self.title_label, 1)
+        if step.id == "gifts":
+            labels = QVBoxLayout()
+            labels.setSpacing(4)
+            labels.addWidget(self.title_label)
+            self.gift_progress = Label("", "secondary", self, word_wrap=True)
+            self.gift_progress.setTextFormat(Qt.TextFormat.PlainText)
+            self.gift_progress.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            self.gift_progress.hide()
+            labels.addWidget(self.gift_progress)
+            layout.addLayout(labels, 1)
+        else:
+            layout.addWidget(self.title_label, 1)
         layout.addWidget(self.result_label, 0, Qt.AlignmentFlag.AlignVCenter)
 
     def _toggled(self, checked: bool) -> None:
@@ -458,6 +470,29 @@ class DailyPlanPanel(QWidget):
             info = getattr(self.task, "info", None)
         if not isinstance(info, dict):
             info = {}
+        value = self.config.get(gift_plan.PLAN_KEY, gift_plan.defaults())
+        progress = info.get(gift_plan.PROGRESS_KEY, {})
+        lines = []
+        if not gift_plan.invalid(value):
+            for index, recipient in enumerate(value["rows"], 1):
+                name = recipient["name"]
+                status = progress.get(name) if isinstance(progress, dict) else None
+                if isinstance(status, int) and 0 <= status <= 3:
+                    text = _tr(f"已赠礼{'零一二三'[status]}次", f" · {status} gifts sent")
+                elif status == "running":
+                    text = _tr(" · 进行中", " · In progress")
+                elif status == "skipped":
+                    text = _tr(" · 已跳过", " · Skipped")
+                elif status == "blocked":
+                    text = _tr(" · 未完成", " · Incomplete")
+                else:
+                    text = _tr(" · 待赠礼", " · Pending")
+                lines.append(f"{index}. {name}{text}")
+        label = self.rows["gifts"].gift_progress
+        summary = "\n".join(lines)
+        if label.text() != summary:
+            label.setText(summary)
+            label.setVisible(bool(summary))
         for step in DAILY_STEPS:
             row = self.rows.get(step.id)
             if row is None:

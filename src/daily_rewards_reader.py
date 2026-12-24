@@ -306,7 +306,11 @@ class RewardsReader:
         if roi.ndim == 2:
             roi = cv2.cvtColor(roi, cv2.COLOR_GRAY2BGR)
         if scale != 1.0:
-            roi = cv2.resize(roi, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+            # INTER_AREA is the right filter for shrinking; for magnification
+            # it just replicates edges and starves thin strokes such as the
+            # large 默契等级 digit, so OCR keeps missing it. Use cubic.
+            interpolation = cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC
+            roi = cv2.resize(roi, None, fx=scale, fy=scale, interpolation=interpolation)
         found = self.task.ocr(frame=np.ascontiguousarray(roi), threshold=threshold) or ()
         rows = []
         for box in found:
