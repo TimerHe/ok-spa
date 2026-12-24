@@ -275,12 +275,19 @@ def _annotate(image, *, task_name, code, error, annotations, font):
     canvas = Image.fromarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
     draw = ImageDraw.Draw(canvas)
     banner_height = 34
-    draw.rectangle((0, 0, REFERENCE_SIZE[0], banner_height), fill=(16, 16, 16))
+    banner_top = REFERENCE_SIZE[1] - banner_height
+    # Keep the failure banner at the bottom: the top-left corner carries the
+    # profile page's ``侧写`` label used by daily gift detection.
+    draw.rectangle((0, banner_top, REFERENCE_SIZE[0], REFERENCE_SIZE[1]),
+                   fill=(16, 16, 16))
     headline = f"FAIL {task_name} | {code}"
     summary = " ".join(str(error or "").split())
     if summary:
         headline += f" | {summary[:110]}"
-    _draw_label(draw, (8, 6), headline, font, (255, 255, 255))
+    # Start the headline right of the bottom-left UID privacy mask so the
+    # banner never paints over the ``侧写`` label or the blacked-out UID.
+    _draw_label(draw, (160, banner_top + 6), headline, font, (255, 255, 255))
+    draw.rectangle((0, banner_top + 11, 150, REFERENCE_SIZE[1]), fill=(0, 0, 0))
 
     for index, annotation in enumerate(annotations, start=1):
         rgb = _COLORS.get(annotation.get("color"), _COLORS["yellow"])
@@ -292,11 +299,12 @@ def _annotate(image, *, task_name, code, error, annotations, font):
             draw.ellipse((x - radius, y - radius, x + radius, y + radius), outline=rgb, width=4)
             draw.line((x - radius - 8, y, x + radius + 8, y), fill=rgb, width=3)
             draw.line((x, y - radius - 8, x, y + radius + 8), fill=rgb, width=3)
-            _draw_label(draw, (x + radius + 8, max(banner_height + 4, y - 24)), label, font, rgb)
+            _draw_label(draw, (x + radius + 8, max(4, y - 24)), label, font, rgb)
         elif "box" in annotation:
             x1, y1, x2, y2 = annotation["box"]
             draw.rectangle((x1, y1, x2, y2), outline=rgb, width=4)
-            label_y = y1 - 24 if y1 - 24 > banner_height else min(y2 + 4, REFERENCE_SIZE[1] - 24)
+            label_y = (y1 - 24 if y1 - 24 > 4
+                       else min(y2 + 4, banner_top - 24))
             _draw_label(draw, (x1 + 2, label_y), label, font, rgb)
     return cv2.cvtColor(np.asarray(canvas), cv2.COLOR_RGB2BGR)
 

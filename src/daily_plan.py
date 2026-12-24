@@ -97,9 +97,9 @@ DAILY_STEPS = (
     DailyStep(
         "gifts", "Send Partner Gifts", "gifts", False,
         "同谋赠礼",
-        "按顺序核对默契等级和今日余量，优先使用蓝礼。实验性功能，未配置收礼人或只读时跳过。",
+        "按顺序核对默契等级和今日余量，优先使用已勾选的紫礼。实验性功能，未配置收礼人或只读时跳过。",
         "Partner gifts",
-        "Check rapport and daily limits in order, preferring blue gifts. Experimental. Skipped in read-only mode or without recipients.",
+        "Check rapport and daily limits in order, preferring approved purple gifts. Experimental. Skipped in read-only mode or without recipients.",
     ),
     DailyStep(
         "coffee_idle", "Clean Up Coffee with Idle Itinerary", "coffee_idle", False,

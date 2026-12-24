@@ -32,12 +32,12 @@ class DailyGiftOptions(QWidget):
 
     def set_config(self, config):
         self.config = config
-        value = config.get(plan.PLAN_KEY, plan.defaults())
+        value = plan.tier_plan(deepcopy(config.get(plan.PLAN_KEY, plan.defaults())))
         self.summary.setText(plan.invalid(value) or _summary(value))
 
     def _edit(self):
         config = self.config
-        value = config.get(plan.PLAN_KEY, plan.defaults())
+        value = plan.tier_plan(deepcopy(config.get(plan.PLAN_KEY, plan.defaults())))
         dialog = GiftDialog(plan.defaults() if plan.invalid(value) else value, self)
         if dialog.exec() and self.isEnabled() and config is self.config:
             config[plan.PLAN_KEY] = dialog.value
@@ -88,12 +88,12 @@ class GiftDialog(QDialog):
         self.goal.setPrefix(_tr("每日目标   ", "Daily target   "))
         self.goal.valueChanged.connect(self._change_goal)
         right.addWidget(self.goal)
-        right.addWidget(QLabel(_tr("允许的礼物 · 参考价（古董币）", "Allowed gifts · Antique Coins")))
+        right.addWidget(QLabel(_tr("允许赠送的品质", "Allowed gift tiers")))
         self.checks = QVBoxLayout()
         right.addLayout(self.checks)
         right.addStretch()
-        right.addWidget(QLabel(_tr("蓝礼优先，紫礼和金礼需有爱心标记。\n金礼须为每位同谋单独勾选。",
-                                   "Blue first. Purple and gold require a heart.\nAllow gold separately for each partner.")))
+        right.addWidget(QLabel(_tr("两色都选时先紫后金，不限爱心。\n补买单价：紫色 2,000，金色 10,000 古董币。",
+                                   "Purple before gold. No heart required.\nRestock: 2,000 for purple, 10,000 for gold.")))
         purchase = QHBoxLayout()
         layout.addLayout(purchase)
         self.restock = QCheckBox(_tr("缺货时在内幕交换补买（实验性）", "Restock at Insider Exchange (experimental)"))
@@ -159,15 +159,10 @@ class GiftDialog(QDialog):
             return
         row = self.rows[index]
         self.goal.setValue(row["goal"])
-        for item in plan.options(row["name"]):
-            tier = plan.quality(item)
-            label = _tr("蓝色礼物 · 仅背包", "Blue gifts · bag only")
-            if tier != plan.BLUE:
-                color = _tr("紫", "Purple") if tier == "purple" else _tr("金", "Gold")
-                label = f"{color} · {item} · {plan.PRICES[tier]:,}"
+        for tier, label in (("purple", _tr("紫色", "Purple")), ("gold", _tr("金色", "Gold"))):
             check = QCheckBox(label)
-            check.setChecked(item in row["allow"])
-            check.toggled.connect(lambda enabled, gift=item: self._toggle(gift, enabled))
+            check.setChecked(tier in row["allow"])
+            check.toggled.connect(lambda enabled, gift=tier: self._toggle(gift, enabled))
             self.checks.addWidget(check)
 
     def _toggle(self, item, enabled):
