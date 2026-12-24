@@ -18,7 +18,13 @@ import unicodedata
 import cv2
 import numpy as np
 
-from src.activity_nav import NavigationError, load_templates, make_hit, walk_hold_seconds
+from src.activity_nav import (
+    MultipleMatchesError,
+    NavigationError,
+    load_templates,
+    make_hit,
+    walk_hold_seconds,
+)
 from src.camera_control import (
     TURN_STEPS as _TURN_STEPS,
     turn_anchor_x as _turn_anchor_x,
@@ -962,6 +968,17 @@ def _recognize_target(frame, task, hit, target):
     return Scene()
 
 
+def _has_double_badge(hit):
+    """Check whether any reward card shows the double badge across 1/2 rows."""
+    # Single-row reward grids center vertically lower than two-row layouts
+    # (e.g. y=516 vs y=433), shift horizontally with item count, and draw
+    # multiple identical double badges across the reward band.
+    try:
+        return bool(hit("training_double", 450, 390, 1470, 620, .84))
+    except MultipleMatchesError:
+        return True
+
+
 def recognize(frame, task, hit, in_run=False, target=EXERCISE):
     """Recognise one training page from a 1920x1080 frame (reference contract)."""
     if _indirect(hit):
@@ -985,7 +1002,7 @@ def recognize(frame, task, hit, in_run=False, target=EXERCISE):
         if leave and mark("got", 895, 253, 1033, 333):
             return Scene(
                 "result", leave,
-                double_badge=bool(mark("double", 575, 410, 687, 492, .84)),
+                double_badge=_has_double_badge(hit),
                 retry=mark("retry", 1130, 936, 1300, 1037, .90),
             )
         return unknown

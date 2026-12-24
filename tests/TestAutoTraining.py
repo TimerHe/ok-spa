@@ -19,7 +19,7 @@ from ok.device.interaction_methods import (
     PynputInteraction as FrameworkPynputInteraction,
 )
 
-from src.activity_nav import NavigationError, load_templates, make_hit
+from src.activity_nav import MultipleMatchesError, NavigationError, load_templates, make_hit
 from src.daily import ModuleResult
 from src.daily_rewards import RewardsError
 from src.daily_rewards_reader import gray
@@ -441,6 +441,76 @@ class TestTrainingFlowRecognition(unittest.TestCase):
 
         del points["training_got"]
         self.assertEqual(recognize(frame, object(), hit).page, "unknown")
+
+    def test_result_recognizer_checks_full_reward_band_for_double_badge(self):
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        points = {
+            "training_done": (970, 240),
+            "training_got": (960, 292),
+            "training_exit": (700, 980),
+            "training_retry": (1213, 987),
+        }
+        seen = {}
+
+        def hit(name, left, top, right, bottom, threshold=.90):
+            seen[name] = (left, top, right, bottom, threshold)
+            if name == "training_double":
+                pt = points.get(name)
+                if pt and left <= pt[0] <= right and top <= pt[1] <= bottom:
+                    return pt
+                return None
+            return points.get(name)
+
+        for label, pos in (
+            ("two_row", (628, 452)),
+            ("single_row_six", (628, 535)),
+            ("single_row_centered_few", (850, 535)),
+        ):
+            points["training_double"] = pos
+            with self.subTest(layout=label):
+                result = recognize(frame, object(), hit)
+                self.assertEqual(result.page, "result")
+                self.assertTrue(result.double_badge)
+                self.assertEqual(seen["training_double"],
+                                 (450, 390, 1470, 620, .84))
+
+        del points["training_double"]
+        self.assertFalse(recognize(frame, object(), hit).double_badge)
+
+        def multi_hit(name, left, top, right, bottom, threshold=.90):
+            if name == "training_double":
+                raise MultipleMatchesError("视觉目标存在多个匹配：training_double")
+            return points.get(name)
+
+        self.assertTrue(recognize(frame, object(), multi_hit).double_badge)
+
+        def missing_hit(name, left, top, right, bottom, threshold=.90):
+            if name == "training_double":
+                raise NavigationError("缺少活动导航模板：training_double")
+            return points.get(name)
+
+        with self.assertRaises(NavigationError):
+            recognize(frame, object(), missing_hit)
+
+    def test_real_single_row_double_result_frame_is_recognized(self):
+        raw = cv2.imread(
+            "tests/images/training_result_single_row_double_16x9.png",
+            cv2.IMREAD_COLOR,
+        )
+        self.assertIsNotNone(raw)
+        frame = normalize_frame(raw)
+        result = recognize(frame, object(), make_hit(frame))
+        self.assertEqual(result.page, "result")
+        self.assertTrue(result.double_badge)
+        self.assertIsNotNone(result.retry)
+
+        # Erasing the orange double badges must return double_badge=False so
+        # single-reward settlements cannot be mistaken for doubled ones.
+        cleared = frame.copy()
+        cleared[500:565, 580:970] = cleared[420:485, 580:970]
+        single_result = recognize(cleared, object(), make_hit(cleared))
+        self.assertEqual(single_result.page, "result")
+        self.assertFalse(single_result.double_badge)
 
     def test_combat_requires_clock_objective_and_e_key_together(self):
         frame = np.zeros((1080, 1920, 3), np.uint8)
