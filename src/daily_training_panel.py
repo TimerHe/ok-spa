@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QCheckBox, QFormLayout, QHBoxLayout, QLabel, QWidg
 
 from ok.ui.qt.kit import Button, ComboBox, Label, NumberBox
 from src import training_options, training_queue
+from src.annotated_combo import AnnotatedComboBox
 from src.hover_help import HelpCue, merge_help
 from src.pending_charges import PendingChargeLedger, default_ledger
 from src.pending_review_ui import PendingReviewDialog
@@ -95,6 +96,12 @@ def _sync_visible(widget, visible: bool) -> None:
         widget.setVisible(visible)
 
 
+def _set_option_notes(combo: AnnotatedComboBox, values) -> None:
+    for index, value in enumerate(values):
+        note = training_options.option_note(value)
+        combo.set_option_note(index, _tr(*note) if note else "")
+
+
 class DailyTrainingOptions(QWidget):
     """Edit the existing AutoDailyTask training keys, without touching the game.
 
@@ -132,14 +139,16 @@ class DailyTrainingOptions(QWidget):
         self._cues: dict[QWidget, HelpCue] = {}
         self._row_labels: dict[QWidget, QLabel] = {}
 
-        self.category_combo = ComboBox(parent=self)
+        self.category_combo = AnnotatedComboBox(parent=self)
         self.category_combo.setObjectName("trainingDungeonCategory")
         self.category_combo.setAccessibleName(_tr("历练副本分类", "Training dungeon category"))
-        self.category_combo.addItems(list(training_options.TRAINING_DUNGEON_CATEGORIES))
+        categories = list(training_options.TRAINING_DUNGEON_CATEGORIES)
+        self.category_combo.addItems(categories)
+        _set_option_notes(self.category_combo, categories)
         self.category_combo.currentIndexChanged.connect(self._on_category_changed)
         self._add_help_row(form, _tr("副本分类", "Category"), self.category_combo)
 
-        self.dungeon_combo = ComboBox(parent=self)
+        self.dungeon_combo = AnnotatedComboBox(parent=self)
         self.dungeon_combo.setObjectName("trainingDungeon")
         self.dungeon_combo.setAccessibleName(_tr("具体副本", "Training dungeon"))
         self.dungeon_combo.currentIndexChanged.connect(self._on_dungeon_changed)
@@ -383,6 +392,7 @@ class DailyTrainingOptions(QWidget):
             if current_dungeons != desired_dungeons:
                 self.dungeon_combo.clear()
                 self.dungeon_combo.addItems(desired_dungeons)
+                _set_option_notes(self.dungeon_combo, desired_dungeons)
             selected_dungeon = (config.get(field_key, placeholder)
                                 if follow or supported else placeholder)
             dungeon_index = self.dungeon_combo.findText(str(selected_dungeon))

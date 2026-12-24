@@ -62,6 +62,27 @@ class TestTrainingQueueDialog(unittest.TestCase):
         self.assertEqual(dialog.items()[0].to_config(), {
             "category": other_category, "dungeon": chosen_dungeon, "rounds": 5})
 
+    def test_option_notes_travel_with_both_training_combos(self):
+        from src.training_queue_dialog import TrainingQueueDialog
+        from src import training_options
+        from src.ui_text import tr
+        categories, dungeons_in = self._options()
+        category = categories[0]
+        dialog = TrainingQueueDialog(items=[_queue_item(
+            category, dungeons_in(category)[0], 1)])
+        self.addCleanup(dialog.deleteLater)
+        row = dialog.rows()[0]
+        for index, value in enumerate(categories):
+            self.assertEqual(
+                row.category_combo.option_note(index),
+                tr(*training_options.option_note(value)),
+            )
+        for index, value in enumerate(dungeons_in(category)):
+            self.assertEqual(
+                row.dungeon_combo.option_note(index),
+                tr(*training_options.option_note(value)),
+            )
+
     def test_add_limit_reorder_and_remove_rows(self):
         from src.training_queue_dialog import TrainingQueueDialog
         from src import training_options, training_queue

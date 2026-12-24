@@ -32,6 +32,50 @@ GOAL_CHOOSE = "请选择培养目标分类"
 # 38/39), in the order the game shows them.
 GOAL_MATERIALS = ("通用材料", "阅历材料", "手法钻研材料")
 
+
+# Short zh/en popup annotations for the category, dungeon and goal-material
+# choices.  Values stay the game's own Simplified Chinese names; the note says
+# what the player gets in familiar terms (EXP, coins, gear, skills...).
+TRAINING_OPTION_NOTES = {
+    NOT_SELECTED: ("不运行", "Does not run"),
+    "日常筹备": ("经验、武器素材、钱币", "EXP, weapon & coin materials"),
+    "潜质探索": ("角色潜质突破材料", "Character breakthrough materials"),
+    "行装整顿": ("行装（装备）", "Gear (equipment)"),
+    "手法积累": ("技能升级材料", "Skill upgrade materials"),
+    FOLLOW_GOAL: ("按培养目标页自动刷取", "Auto-farm from training goals"),
+    "重案回顾": ("手法钻研核心材料（周本）", "Core technique materials (weekly)"),
+    "永恒与瞬息": ("瓶中小人胚胎（核心技能材料）", "Homunculus Embryo (core skill material)"),
+    "告别与焚毁": ("不灭的淬火链剑（核心技能材料）", "Ever-Tempered Chain Sword (core skill material)"),
+    "实战锻炼": ("角色经验书", "Character EXP books"),
+    "动机分析": ("动机（武器）升级素材", "Motive (weapon) upgrade materials"),
+    "资金筹集": ("钱币（盎司）", "Coins (ounces)"),
+    "燃烧实验": ("燃烧属性突破原液", "Burn breakthrough serum"),
+    "凝结实验": ("凝结属性突破原液", "Condense breakthrough serum"),
+    "电激实验": ("电激属性突破原液", "Electric breakthrough serum"),
+    "重力实验": ("重力属性突破原液", "Gravity breakthrough serum"),
+    "辐射实验": ("辐射属性突破原液", "Radiation breakthrough serum"),
+    "纯化实验": ("纯化属性突破原液", "Purify breakthrough serum"),
+    "腐化实验": ("腐化属性突破原液", "Decay breakthrough serum"),
+    "狼王的狩猎": ("城市的螺丝、火与烬", "Cogs of the City, Embers and Flame"),
+    "督察的管制": ("嗨，方块杰克、狩猎与被猎", "Hey Jack, Hunter and the Hunted"),
+    "乱党的骚动": ("服务与保护、精英主义", "To Serve and Protect, Elitism"),
+    "滚石的炮火": ("天授君权、生命伪像", "Queen's Divine Right, Illusion of Life"),
+    "英雄的道路": ("英雄手法素材（技能升级）", "Hero technique materials"),
+    "护卫的刚韧": ("护卫手法素材（技能升级）", "Guard technique materials"),
+    "凶手的执意": ("凶手手法素材（技能升级）", "Killer technique materials"),
+    "亡者的谕示": ("亡者手法素材（技能升级）", "Oracle technique materials"),
+    "救星的援手": ("救星手法素材（技能升级）", "Savior technique materials"),
+    "证人的裁决": ("证人手法素材（技能升级）", "Witness technique materials"),
+    "通用材料": ("通用养成材料（钱币等）", "General materials (coins, etc.)"),
+    "阅历材料": ("角色经验材料", "Character EXP materials"),
+    "手法钻研材料": ("技能升级材料", "Skill upgrade materials"),
+}
+
+
+def option_note(value):
+    """Localized (zh, en) popup annotation for one training option, or None."""
+    return TRAINING_OPTION_NOTES.get(value)
+
 TRAINING_MODE_UNTIL_EMPTY = "Until Stamina Runs Out"
 TRAINING_MODE_FIXED = "Fixed Number of Runs"
 TRAINING_MODES = (TRAINING_MODE_UNTIL_EMPTY, TRAINING_MODE_FIXED)
