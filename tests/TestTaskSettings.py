@@ -46,6 +46,69 @@ class TestTaskSettingsPanel(unittest.TestCase):
             | set(training_options.PICKER_CATEGORIES),
         )
         self.assertEqual(options.category_combo.count(), len(training_options.TRAINING_DUNGEON_CATEGORIES))
+        from src.ui_text import tr
+        for index, category in enumerate(training_options.TRAINING_DUNGEON_CATEGORIES):
+            self.assertEqual(
+                options.category_combo.option_note(index),
+                tr(*training_options.option_note(category)),
+            )
+
+    def test_every_training_dungeon_choice_has_a_plain_language_note(self):
+        from src import training_options
+
+        choices = [
+            *training_options.TRAINING_DUNGEON_CATEGORIES,
+            *training_options.GOAL_MATERIALS,
+            *(
+                dungeon
+                for category in training_options.SUPPORTED_CATEGORIES
+                for dungeon in training_options.dungeons_in(category)
+            ),
+        ]
+        for choice in choices:
+            note = training_options.option_note(choice)
+            self.assertIsNotNone(note, choice)
+            self.assertTrue(note[0] and note[1], choice)
+        for category in training_options.SUPPORTED_CATEGORIES:
+            notes = [
+                training_options.option_note(dungeon)[0]
+                for dungeon in training_options.dungeons_in(category)
+            ]
+            self.assertEqual(len(notes), len(set(notes)), category)
+        self.assertIsNone(training_options.option_note(training_options.CHOOSE))
+        self.assertIsNone(training_options.option_note(training_options.GOAL_CHOOSE))
+
+    def test_training_option_notes_delegate_paints_and_measures(self):
+        from PySide6.QtCore import QRect, Qt
+        from PySide6.QtGui import QPainter, QPixmap
+        from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionViewItem
+
+        QApplication.instance() or QApplication([])
+        from src.annotated_combo import AnnotatedComboBox, _OptionNoteDelegate
+        from src.daily_training_panel import DailyTrainingOptions
+
+        options = DailyTrainingOptions({})
+        combo = options.category_combo
+        self.assertIsInstance(combo, AnnotatedComboBox)
+        delegate = combo.view().itemDelegate()
+        self.assertIsInstance(delegate, _OptionNoteDelegate)
+
+        index = combo.model().index(1, combo.modelColumn())
+        self.assertTrue(combo.option_note(1))
+        option = QStyleOptionViewItem()
+        option.rect = QRect(0, 0, 360, 30)
+        option.font = combo.font()
+        for state in (QStyle.StateFlag.State_None, QStyle.StateFlag.State_Selected):
+            option.state = state
+            pixmap = QPixmap(option.rect.size())
+            pixmap.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(pixmap)
+            try:
+                delegate.paint(painter, option, index)
+            finally:
+                painter.end()
+            self.assertFalse(pixmap.isNull())
+            self.assertGreater(delegate.sizeHint(option, index).width(), 0)
 
     def test_builtin_tasks_use_compact_settings_from_run_tasks(self):
         script = textwrap.dedent(

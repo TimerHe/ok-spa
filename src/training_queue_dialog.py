@@ -13,10 +13,17 @@ from PySide6.QtWidgets import (
     QScrollArea, QVBoxLayout, QWidget,
 )
 
-from ok.ui.qt.kit import Button, ComboBox, Label, NumberBox
+from ok.ui.qt.kit import Button, Label, NumberBox
 from ok.ui.qt.kit.theme import theme
 from src import training_options, training_queue
+from src.annotated_combo import AnnotatedComboBox
 from src.ui_text import tr as _tr
+
+
+def _set_option_notes(combo: AnnotatedComboBox, values) -> None:
+    for index, value in enumerate(values):
+        note = training_options.option_note(value)
+        combo.set_option_note(index, _tr(*note) if note else "")
 
 
 class QueueDragHandle(QWidget):
@@ -134,14 +141,16 @@ class QueueEntryRow(QWidget):
         self.position_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.position_label)
 
-        self.category_combo = ComboBox(parent=self)
+        self.category_combo = AnnotatedComboBox(parent=self)
         self.category_combo.setObjectName("trainingQueueEntryCategory")
         self.category_combo.setAccessibleName(_tr("队列条目的副本分类", "Queue entry category"))
-        self.category_combo.addItems(list(training_options.SUPPORTED_CATEGORIES))
+        categories = list(training_options.SUPPORTED_CATEGORIES)
+        self.category_combo.addItems(categories)
+        _set_option_notes(self.category_combo, categories)
         self.category_combo.currentIndexChanged.connect(self._on_category_changed)
         layout.addWidget(self.category_combo, 1)
 
-        self.dungeon_combo = ComboBox(parent=self)
+        self.dungeon_combo = AnnotatedComboBox(parent=self)
         self.dungeon_combo.setObjectName("trainingQueueEntryDungeon")
         self.dungeon_combo.setAccessibleName(_tr("队列条目的具体副本", "Queue entry dungeon"))
         layout.addWidget(self.dungeon_combo, 1)
@@ -197,7 +206,9 @@ class QueueEntryRow(QWidget):
         self.dungeon_combo.blockSignals(True)
         try:
             self.dungeon_combo.clear()
-            self.dungeon_combo.addItems(list(dungeons))
+            dungeons = list(dungeons)
+            self.dungeon_combo.addItems(dungeons)
+            _set_option_notes(self.dungeon_combo, dungeons)
             index = self.dungeon_combo.findText(selected)
             if index < 0:
                 index = 0
