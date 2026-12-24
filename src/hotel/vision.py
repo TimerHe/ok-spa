@@ -193,6 +193,18 @@ REWARD_CARD_CLOSE_LABEL = "关闭获得礼宾卡奖励卡"
 SETTLEMENT_TITLE = (835, 29, 1078, 86)
 SETTLEMENT_EXIT = (720, 940, 870, 1035)
 HOME_TRANSITION = (20, 900, 500, 1000)
+# In-progress run pages captured from templates 63 and 64 (1920x1080).
+# Template 63 is the paused battle menu: 「继续」「保留进度」「退出战斗」.
+# Template 64 is the difficulty page of a run still in progress: its bottom
+# right corner offers 「终止并结算」 and 「续订客房」 instead of 「登记入住」.
+PAUSE_TITLE = (49, 43, 295, 144)
+PAUSE_KEEP_PROGRESS = (138, 878, 242, 911)
+PAUSE_RESUME = (136, 788, 196, 824)
+PAUSE_KEEP_PROGRESS_CLICK = (190, 895)
+RUN_SETTLE_BUTTON = (1452, 968, 1574, 1007)
+RUN_SETTLE_CLICK = (1513, 987)
+RUN_REBOOK_BUTTON = (1686, 971, 1786, 1005)
+RUN_REBOOK_CLICK = (1736, 988)
 BATTLE_RESULT = (800, 200, 1120, 370)
 _CARD_TITLES = ("催化剂选择", "礼宾卡选择", "纪念品选择")
 RESHAPE_TITLE = "催化剂重塑"
@@ -444,6 +456,43 @@ def registration_level(view: FrameView) -> str | None:
     return matches[0] if len(matches) == 1 else None
 
 
+def _button_caption(view: FrameView, box, names: tuple[str, ...]) -> str:
+    """Read one compact button caption; scale 2 is most reliable on gold buttons."""
+    for scale in (2, view.text_scale):
+        text = view.text(box, scale=scale)
+        for name in names:
+            if name in text:
+                return name
+    return ""
+
+
+def pause_menu_action(view: FrameView) -> HotelAction | None:
+    """Template 63: paused battle menu.  Only 「保留进度」 is ever clicked."""
+    if _button_caption(view, PAUSE_KEEP_PROGRESS, ("保留进度",)) != "保留进度":
+        return None
+    title = view.text(PAUSE_TITLE, scale=view.text_scale)
+    resume = _button_caption(view, PAUSE_RESUME, ("继续",))
+    if "暂停" not in title and resume != "继续":
+        return None
+    return HotelAction("click", "暂停菜单：保留进度", PAUSE_KEEP_PROGRESS_CLICK)
+
+
+def abandon_run_action(view: FrameView) -> HotelAction | None:
+    """Template 64 (or a defeat page): 「终止并结算」 ends the failed run."""
+    if _button_caption(view, RUN_SETTLE_BUTTON, ("终止并结算",)) != "终止并结算":
+        return None
+    return HotelAction("click", "终止并结算", RUN_SETTLE_CLICK)
+
+
+def rebook_run_action(view: FrameView) -> HotelAction | None:
+    """Template 64: the in-progress difficulty page offers 「续订客房」."""
+    if _button_caption(view, RUN_REBOOK_BUTTON, ("续订客房",)) != "续订客房":
+        return None
+    if abandon_run_action(view) is None:
+        return None
+    return HotelAction("click", "续订客房", RUN_REBOOK_CLICK)
+
+
 def registration_action(
     view: FrameView,
     *,
@@ -458,6 +507,10 @@ def registration_action(
     if current_level is None:
         return None
     if level is not None and current_level != level:
+        return None
+    # Template 64 reuses the difficulty page for a run still in progress.  It
+    # shows 「续订客房」/「终止并结算」 instead of a fresh registration button.
+    if rebook_run_action(view) is not None:
         return None
 
     available: list[str] = []
@@ -1420,8 +1473,8 @@ def special_stop(view: FrameView) -> str | None:
     modal = view.text(MODAL_TITLE, scale=view.text_scale)
     if modal == "客房寻珍":
         return "遇到客房寻珍（终止结算确认）页面，未提交，已停止。"
-    if view.text(FAILURE_TITLE, scale=view.text_scale) == "战斗失败":
-        return "识别到旅馆战斗失败页面，未重新挑战或结算，已停止。"
+    # 「战斗失败」 is no longer a stop page: the engine clicks 「终止并结算」
+    # and retries the run.  「住宿中止」 remains an unhandled page.
     if view.text(SUMMARY_TITLE, scale=view.text_scale) == "住宿中止":
         return "识别到住宿中止页面，不视为通关，未退出或重新挑战，已停止。"
     return None

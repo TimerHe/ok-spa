@@ -44,6 +44,10 @@ class CombatOutcome:
     ok: bool
     message: str
     frame: object | None = None
+    # ``"victory"`` / ``"defeat"`` / ``"aborted"`` when a result page was read;
+    # ``None`` for timeouts and input failures.  The engine uses it to tell a
+    # lost fight (retry after 「终止并结算」) from a page it must not touch.
+    result: str | None = None
 
 
 class HotelCombat:
@@ -158,14 +162,16 @@ class HotelCombat:
             view = self.reader(frame)
             result = vision.battle_result(view)
             if result == "victory":
-                return CombatOutcome(True, "战斗胜利。", frame)
+                return CombatOutcome(True, "战斗胜利。", frame, "victory")
             if result == "defeat":
                 return CombatOutcome(
-                    False, "识别到旅馆战斗失败页面，未重新挑战或结算，已停止。", frame,
+                    False,
+                    "识别到旅馆战斗失败页面，将点击「终止并结算」后自动重试。",
+                    frame, "defeat",
                 )
             if result == "aborted":
                 return CombatOutcome(
-                    False, "识别到住宿中止页面，未视为通关，已停止。", frame,
+                    False, "识别到住宿中止页面，未视为通关，已停止。", frame, "aborted",
                 )
             if now - missing_since >= RESULT_TIMEOUT_SECONDS:
                 return CombatOutcome(

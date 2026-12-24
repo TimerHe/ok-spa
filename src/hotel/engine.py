@@ -59,6 +59,21 @@ RETRY_SECONDS = 2.5
 REGISTER_RETRY_SECONDS = 3.0
 REGISTER_TRANSITION_TIMEOUT_SECONDS = 25.0
 MAX_REGISTER_CLICKS = 3
+# A fight lost in the hotel returns to the in-progress difficulty page where
+# 「终止并结算」 ends the failed run; the engine then registers a fresh run.
+MAX_COMBAT_RETRIES = 3
+RETRY_CONFIRM_TIMEOUT_SECONDS = 20.0
+# When blind turn-sweeps find no pathable target for this long, press Esc,
+# choose 「保留进度」 on the pause menu and 「续订客房」 on the difficulty page
+# to re-enter the same run before searching the room again.
+SEARCH_RECOVERY_TIMEOUT_SECONDS = 30.0
+RECOVERY_ESC_LABEL = "搜索超时：按Esc保留进度"
+RECOVERY_ESC_RETRY_SECONDS = 2.0
+MAX_RECOVERY_ESC_PRESSES = 3
+MAX_KEEP_PROGRESS_CLICKS = 3
+MAX_REBOOK_CLICKS = 3
+RECOVERY_TIMEOUT_SECONDS = 30.0
+MAX_SEARCH_RECOVERIES = 3
 # Training-panel entry: F2 -> hotel tab -> hotel card -> interaction prompt.
 # Latches consume the transition frames so one physical input cannot be sent
 # again while the game is still animating; each stage has both a retry delay
@@ -257,6 +272,23 @@ class HotelEngine:
         self.register_sent = False
         self._register_clicked_at = None
         self._register_clicks = 0
+        self._search_since = None
+        self._search_room = None
+        self._search_recoveries = 0
+        self._recovery_active = False
+        self._recovery_started_at = None
+        self._recovery_reason = ""
+        self._recovery_esc_at = None
+        self._recovery_esc_presses = 0
+        self._keep_progress_at = None
+        self._keep_progress_clicks = 0
+        self._keep_progress_clicked = False
+        self._rebook_at = None
+        self._rebook_clicks = 0
+        self._combat_retries = 0
+        self._retry_pending = False
+        self._retry_started_at = None
+        self._abandon_clicked_at = None
         self._training_panel_at = None
         self._training_panel_presses = 0
         self._training_tab_at = None
@@ -369,10 +401,266 @@ class HotelEngine:
                     pass
         return HotelResult(False, message, tuple(self.rooms), self.actions)
 
+    def _reset_run_state(self):
+        """Clear per-run state after a failed run is abandoned for a retry."""
+        self.last_progress = None
+        self.rooms = []
+        self.register_sent = False
+        self._register_clicked_at = None
+        self._register_clicks = 0
+        self._tier_verified = False
+        self._tier_mismatch = None
+        self._tier_mismatch_frames = 0
+        self._tier_mismatch_room = None
+        self._tier_missing_since = None
+        self._resume_since = None
+        self._home_frames = 0
+        self._exit_clicked_at = None
+        self._exit_clicks = 0
+        self._level_back_at = None
+        self._team_tab_at = None
+        self._team_apply_at = None
+        self._team_apply_clicks = 0
+        self._training_panel_at = None
+        self._training_panel_presses = 0
+        self._training_tab_at = None
+        self._training_tab_clicks = 0
+        self._training_card_at = None
+        self._training_card_clicks = 0
+        self._training_enter_at = None
+        self._training_enter_presses = 0
+        self._shop_exit_at = None
+        self._shop_exits = 0
+        self._shop_visited_room = None
+        self._shop_visited_at = None
+        self._shop_seen_room = None
+        self._shop_seen_at = None
+        self._settlement_pressed_at = None
+        self._settlement_presses = 0
+        self._bonus_clicked_at = None
+        self._bonus_clicks = 0
+        self._reward_clicks = 0
+        self._reward_clicked_at = None
+        self._reward_card_clicks = 0
+        self._reward_card_clicked_at = None
+        self._reshape_pressed_at = None
+        self._reshape_presses = 0
+        self._pending = None
+        self._unknown = 0
+        self._unstable = 0
+        self._reset_approach()
+        self._reset_card()
+
+    def _search_turn_action(
+        self, room: tuple[int, int], label: str, now: float,
+    ) -> HotelAction:
+        """Blind turn-sweep; recover the run when it finds nothing for too long."""
+        if self._search_since is None or self._search_room != room:
+            self._search_since = now
+            self._search_room = room
+        if now - self._search_since >= SEARCH_RECOVERY_TIMEOUT_SECONDS:
+            return self._begin_recovery(
+                now,
+                f"在房间 {room[0]}/{room[1]} 转圈寻找可寻路目标超过 "
+                f"{SEARCH_RECOVERY_TIMEOUT_SECONDS:g} 秒",
+            )
+        return HotelAction("turn", label, key=SEEK_TURN)
+
+    def _begin_recovery(self, now: float, reason: str) -> HotelAction:
+        if self._search_recoveries >= MAX_SEARCH_RECOVERIES:
+            return HotelAction(
+                "stop",
+                f"{reason}；已连续恢复 {MAX_SEARCH_RECOVERIES} 次仍未找到可寻路目标，"
+                "已停止并保留当前画面。",
+            )
+        self._search_recoveries += 1
+        self._recovery_active = True
+        self._recovery_started_at = now
+        self._recovery_reason = reason
+        self._recovery_esc_at = None
+        self._recovery_esc_presses = 0
+        self._keep_progress_at = None
+        self._keep_progress_clicks = 0
+        self._keep_progress_clicked = False
+        self._rebook_at = None
+        self._rebook_clicks = 0
+        self._search_since = None
+        self._search_room = None
+        self._pending = None
+        self._log(f"{reason}，按 Esc 选择「保留进度」并「续订客房」重新进入")
+        return HotelAction("press", RECOVERY_ESC_LABEL, key="esc")
+
+    def _recovery_action(self, view, frame, now: float) -> HotelAction | None:
+        pause = vision.pause_menu_action(view)
+        if pause is not None:
+            if self._keep_progress_clicks >= MAX_KEEP_PROGRESS_CLICKS:
+                return HotelAction(
+                    "stop",
+                    "点击「保留进度」后仍未返回难度选择界面，已停止并保留当前画面。",
+                )
+            if (
+                self._keep_progress_at is None
+                or now - self._keep_progress_at >= RETRY_SECONDS
+            ):
+                return pause
+            self._known_wait = True
+            return None
+        if self._keep_progress_clicked:
+            rebook = vision.rebook_run_action(view)
+            if rebook is not None:
+                if self._rebook_clicks >= MAX_REBOOK_CLICKS:
+                    return HotelAction(
+                        "stop",
+                        "点击「续订客房」后仍未进入房间，已停止并保留当前画面。",
+                    )
+                if (
+                    self._rebook_at is None
+                    or now - self._rebook_at >= RETRY_SECONDS
+                ):
+                    return rebook
+                self._known_wait = True
+                return None
+            room, _tier = room_evidence(
+                view, expected=self.expected_tier, include_tier=False,
+            )
+            if room is not None:
+                if self.last_progress is not None and room != self.last_progress:
+                    return HotelAction(
+                        "stop",
+                        f"续订客房后进入的房间 {room[0]}/{room[1]} 与原进度不符，"
+                        "已停止并保留当前画面。",
+                    )
+                self._finish_recovery(now, room)
+                return None
+        elif (
+            self._recovery_esc_at is None
+            or (
+                now - self._recovery_esc_at >= RECOVERY_ESC_RETRY_SECONDS
+                and self._recovery_esc_presses < MAX_RECOVERY_ESC_PRESSES
+            )
+        ):
+            return HotelAction("press", RECOVERY_ESC_LABEL, key="esc")
+        if (
+            self._recovery_started_at is not None
+            and now - self._recovery_started_at >= RECOVERY_TIMEOUT_SECONDS
+        ):
+            return HotelAction(
+                "stop",
+                "按 Esc 保留进度并续订客房后未能重新进入房间，已停止并保留当前画面。",
+            )
+        self._known_wait = True
+        return None
+
+    def _finish_recovery(self, now: float, room: tuple[int, int]):
+        self._recovery_active = False
+        self._recovery_started_at = None
+        self._recovery_reason = ""
+        self._recovery_esc_at = None
+        self._recovery_esc_presses = 0
+        self._keep_progress_at = None
+        self._keep_progress_clicks = 0
+        self._keep_progress_clicked = False
+        self._rebook_at = None
+        self._rebook_clicks = 0
+        self._search_since = None
+        self._search_room = None
+        self._pending = None
+        final_cleared_room = self._final_cleared_room
+        final_stage = self._final_stage
+        self._reset_approach()
+        if final_cleared_room == room:
+            # 最终房已击败首领后寻找结算点也会触发恢复；重进同一房间时
+            # 必须保留领奖/退房阶段，避免重新寻找已经消失的「住宿激励」。
+            self._final_cleared_room = final_cleared_room
+            self._final_stage = final_stage
+        if self._shop_visited_room == room:
+            # 重新进入同一房间后给它一个新的战斗门搜索窗口；商店仍记为
+            # 已离开，避免再次走进商店形成循环。
+            self._shop_visited_at = now
+        self._log(
+            f"已通过「保留进度」→「续订客房」重新进入房间 "
+            f"{room[0]}/{room[1]}，继续寻找目标"
+        )
+
+    def _begin_retry(self, outcome) -> HotelResult | None:
+        if self._combat_retries >= MAX_COMBAT_RETRIES:
+            return self._stop(
+                f"旅馆战斗失败后已自动重试 {MAX_COMBAT_RETRIES} 次仍未通过，"
+                "已停止并保留当前画面。",
+                outcome.frame,
+            )
+        self._combat_retries += 1
+        self._retry_pending = True
+        self._retry_started_at = self.clock()
+        self._abandon_clicked_at = None
+        self._search_since = None
+        self._search_room = None
+        self._pending = None
+        self._reset_approach()
+        self._log(
+            f"战斗失败，准备点击「终止并结算」后自动重试"
+            f"（第 {self._combat_retries} 次）"
+        )
+        return None
+
+    def _retry_action(self, view, frame, now: float) -> HotelAction | None:
+        if self._abandon_clicked_at is None:
+            abandon = vision.abandon_run_action(view)
+            if abandon is not None:
+                return abandon
+            if now - self._retry_started_at >= RETRY_CONFIRM_TIMEOUT_SECONDS:
+                return HotelAction(
+                    "stop",
+                    "战斗失败后未识别到「终止并结算」按钮，已停止并保留当前画面。",
+                )
+            self._known_wait = True
+            return None
+        if (
+            vision.abandon_run_action(view) is not None
+            or vision.rebook_run_action(view) is not None
+        ):
+            if now - self._abandon_clicked_at >= RECOVERY_TIMEOUT_SECONDS:
+                return HotelAction(
+                    "stop",
+                    "点击「终止并结算」后仍停留在当前对局页面，已停止并保留当前画面。",
+                )
+            self._known_wait = True
+            return None
+        if vision.settlement_exit_action(view) is not None:
+            # 终止后若先出现结算摘要页，由正常的「退出」流程离开；离开大厅后
+            # 这里再清空本轮状态并重新登记，不会把失败结算当成通关。
+            return None
+        if (
+            vision.registration_level(view) is not None
+            or vision.returned_home(view)
+        ):
+            self._finish_retry()
+            return None
+        if now - self._abandon_clicked_at >= RECOVERY_TIMEOUT_SECONDS:
+            return HotelAction(
+                "stop",
+                "点击「终止并结算」后未能返回旅馆大厅，已停止并保留当前画面。",
+            )
+        self._known_wait = True
+        return None
+
+    def _finish_retry(self):
+        self._retry_pending = False
+        self._retry_started_at = None
+        self._abandon_clicked_at = None
+        self._search_recoveries = 0
+        self._reset_run_state()
+        self._log("已终止失败的住宿，重新登记入住")
+
     # ---- input -----------------------------------------------------------
     def _execute(self, action: HotelAction) -> HotelResult | None:
         """Perform a confirmed action.  Returns a result only when stopping."""
         kind = action.kind
+        if not (kind == "turn" and action.step is None):
+            # Only blind sweeps count toward the no-target search timer.  Any
+            # steered turn, walk, press or click means a target was found.
+            self._search_since = None
+            self._search_room = None
         if kind != "turn":
             # Walking or interacting invalidates a pending camera-gain sample.
             # It must only combine consecutive turns from one observed badge.
@@ -500,6 +788,16 @@ class HotelEngine:
             elif action.label.startswith("结算页：退出"):
                 self._exit_clicked_at = now
                 self._exit_clicks += 1
+            elif action.label == "暂停菜单：保留进度":
+                self._keep_progress_at = now
+                self._keep_progress_clicks += 1
+                self._keep_progress_clicked = True
+            elif action.label == "续订客房":
+                self._rebook_at = now
+                self._rebook_clicks += 1
+            elif action.label == "终止并结算":
+                # 只点一次：结算过程可能仍有过渡帧，重复点击可能误触其它按钮。
+                self._abandon_clicked_at = now
         elif kind == "press":
             if self._pending_card_title is not None:
                 if action.key == "f":
@@ -530,6 +828,9 @@ class HotelEngine:
             elif action.label == "进入希尔伯特旅馆":
                 self._training_enter_at = now
                 self._training_enter_presses += 1
+            elif action.label == RECOVERY_ESC_LABEL:
+                self._recovery_esc_at = now
+                self._recovery_esc_presses += 1
         self._pending_card_title = None
         # Searching for a door must not consume the action budget: rooms may
         # need more than a few full-width sweeps before a door label is seen.
@@ -561,6 +862,8 @@ class HotelEngine:
                 self._set_final_stage("reward")
                 self._log("首领已击败，开始寻找「住宿激励」结算点")
             return None
+        if getattr(outcome, "result", None) == "defeat":
+            return self._begin_retry(outcome)
         return self._stop(outcome.message, outcome.frame)
 
     def _hold_walk(
@@ -1241,6 +1544,19 @@ class HotelEngine:
         self._approach_walk_blind = False
         now = self.clock()
 
+        if self._retry_pending:
+            retry = self._retry_action(view, frame, now)
+            if retry is not None:
+                return retry
+            if self._known_wait:
+                return None
+        if self._recovery_active:
+            recovered = self._recovery_action(view, frame, now)
+            if recovered is not None:
+                return recovered
+            if self._known_wait:
+                return None
+
         # Card selection is a standalone page, not a post-battle phase.  A
         # talent can open it before registration or the first room, and a
         # single reward can show several cards in a row; always handle it
@@ -1493,10 +1809,10 @@ class HotelEngine:
                     now - self._settlement_search_since
                     >= FINAL_TARGET_SEARCH_TIMEOUT_SECONDS
                 ):
-                    return HotelAction(
-                        "stop",
-                        f"最终房寻找「{target_name}」交互点超时，"
-                        "已停止并保留当前画面。",
+                    return self._begin_recovery(
+                        now,
+                        f"最终房寻找「{target_name}」交互点超过 "
+                        f"{FINAL_TARGET_SEARCH_TIMEOUT_SECONDS:g} 秒未找到可寻路目标",
                     )
                 target = vision.final_room_target(view, stage)
                 if target is not None:
@@ -1515,9 +1831,7 @@ class HotelEngine:
                 if recent:
                     self._known_wait = True
                     return None
-                return HotelAction(
-                    "turn", f"寻找{target_name}", key=SEEK_TURN,
-                )
+                return self._search_turn_action(room, f"寻找{target_name}", now)
             if self._room_start(view):
                 return HotelAction(
                     "battle",
@@ -1571,9 +1885,10 @@ class HotelEngine:
                     self._hourglass_since is not None
                     and now - self._hourglass_since >= HOURGLASS_SEARCH_TIMEOUT_SECONDS
                 ):
-                    return HotelAction(
-                        "stop",
-                        "靠近沙漏后仍未出现开战提示，已停止并保留当前画面。",
+                    return self._begin_recovery(
+                        now,
+                        "靠近沙漏后仍未出现开战提示，"
+                        f"超过 {HOURGLASS_SEARCH_TIMEOUT_SECONDS:g} 秒未找到可寻路目标",
                     )
                 # The hourglass carries the same floating battle badge as a
                 # door (for example 精英战斗) directly above the glass.  Steer
@@ -1599,7 +1914,7 @@ class HotelEngine:
                 if recent:
                     self._known_wait = True
                     return None
-                return HotelAction("turn", "寻找沙漏", key=SEEK_TURN)
+                return self._search_turn_action(room, "寻找沙漏", now)
             if self._hourglass_room == room and prompt_visible:
                 # Reaching the hourglass brought the door-selection prompt
                 # back; the next action can choose a battle door normally.
@@ -1647,13 +1962,14 @@ class HotelEngine:
                     now - self._prompt_missing_since
                     >= ROOM_PROMPT_SEARCH_TIMEOUT_SECONDS
                 ):
-                    return HotelAction(
-                        "stop",
+                    return self._begin_recovery(
+                        now,
                         (
-                            "最终房提示消失后仍未找到沙漏，已停止并保留当前画面。"
+                            "最终房提示消失后仍未找到沙漏"
                             if final_room
-                            else "房间提示消失后仍未找到下一扇门，已停止并保留当前画面。"
-                        ),
+                            else "房间提示消失后仍未找到下一扇门"
+                        )
+                        + f"超过 {ROOM_PROMPT_SEARCH_TIMEOUT_SECONDS:g} 秒未找到可寻路目标",
                     )
             else:
                 self._prompt_missing_since = None
@@ -1751,9 +2067,10 @@ class HotelEngine:
                 and now - self._shop_visited_at
                 >= SHOP_RETURN_SEARCH_TIMEOUT_SECONDS
             ):
-                return HotelAction(
-                    "stop",
-                    "离开补给商店后仍未找到战斗门，已停止并保留当前画面。",
+                return self._begin_recovery(
+                    now,
+                    "离开补给商店后仍未找到战斗门，"
+                    f"超过 {SHOP_RETURN_SEARCH_TIMEOUT_SECONDS:g} 秒未找到可寻路目标",
                 )
             elif self._approach_supply:
                 # The room scan already finished and the shop was chosen.
@@ -1842,16 +2159,15 @@ class HotelEngine:
                 if waypoint_action is not None or self._known_wait:
                     return waypoint_action
             if self._shop_visited_room == room:
-                return HotelAction(
-                    "turn", "离开商店后继续寻找战斗门", key=SEEK_TURN,
+                return self._search_turn_action(
+                    room, "离开商店后继续寻找战斗门", now,
                 )
             if supply_target is not None and not self._approach_supply:
-                return HotelAction(
-                    "turn", "先寻找战斗门（暂不进入补给商店）", key=SEEK_TURN,
+                return self._search_turn_action(
+                    room, "先寻找战斗门（暂不进入补给商店）", now,
                 )
-            return HotelAction(
-                "turn", "寻找沙漏" if final_room else "寻找战斗门",
-                key=SEEK_TURN,
+            return self._search_turn_action(
+                room, "寻找沙漏" if final_room else "寻找战斗门", now,
             )
 
         if self.register_sent:
@@ -2077,7 +2393,12 @@ class HotelEngine:
             if getattr(self, "_debug_grab", False):
                 self._debug_grab = False
                 self.session.save(frame, "after_turn")
-            if self._exit_clicked_at is not None and vision.returned_home(view):
+            if (
+                self._exit_clicked_at is not None
+                and not self._retry_pending
+                and not self._recovery_active
+                and vision.returned_home(view)
+            ):
                 self._home_frames += 1
                 if self._home_frames >= HOME_CONFIRM_FRAMES:
                     progress = (
