@@ -1200,6 +1200,56 @@ class TestHotelVision(unittest.TestCase):
         self.assertEqual(tile_thresholds, {vision.DOOR_LABEL_TILE_THRESHOLD})
 
 
+    def _waypoint_view(self, *words):
+        return StubView(locs={vision.FIFTH_ROOM_WAYPOINT_SEARCH: tuple(words)})
+
+    def test_fifth_room_waypoint_reads_the_lodging_reward_label(self):
+        # Real frame (ok_templates/62.png): 住宿激励 at 1024,470 46x18.
+        label = OcrWord(
+            vision.FINAL_REWARD_LABEL, x=1024, y=470, width=46, height=18,
+        )
+        self.assertEqual(
+            vision.fifth_room_waypoint(self._waypoint_view(label)),
+            (1047, 479),
+        )
+
+    def test_fifth_room_waypoint_prefers_the_label_closest_to_the_centre(self):
+        far = OcrWord(
+            vision.FINAL_REWARD_LABEL, x=400, y=470, width=46, height=18,
+        )
+        near = OcrWord(
+            vision.FINAL_REWARD_LABEL, x=930, y=470, width=46, height=18,
+        )
+        self.assertEqual(
+            vision.fifth_room_waypoint(self._waypoint_view(far, near)),
+            (953, 479),
+        )
+
+    def test_fifth_room_waypoint_rejects_other_labels_and_out_of_range_words(self):
+        cases = (
+            OcrWord("战斗", x=1024, y=470, width=46, height=18),
+            OcrWord(vision.FINAL_REWARD_LABEL, x=1024, y=40, width=46, height=18),
+            OcrWord(vision.FINAL_REWARD_LABEL, x=1024, y=700, width=46, height=18),
+            OcrWord(vision.FINAL_REWARD_LABEL, x=1024, y=470, width=400, height=18),
+            OcrWord(vision.FINAL_REWARD_LABEL, x=1024, y=470, width=46, height=8),
+        )
+        for word in cases:
+            with self.subTest(word=word.text, y=word.y):
+                self.assertIsNone(
+                    vision.fifth_room_waypoint(self._waypoint_view(word)),
+                )
+
+    def test_fifth_room_waypoint_ignores_words_outside_its_search_box(self):
+        # A label seen through DOOR_SEARCH is a door candidate, not a waypoint.
+        view = StubView(locs={
+            vision.DOOR_SEARCH: (
+                OcrWord(vision.FINAL_REWARD_LABEL, x=1024, y=470,
+                        width=46, height=18),
+            ),
+        })
+        self.assertIsNone(vision.fifth_room_waypoint(view))
+
+
 class FakeSession:
     def __init__(self):
         self.time = 0.0
@@ -1500,6 +1550,40 @@ class TestHotelEngine(unittest.TestCase):
         )
         view.texts[vision.INTERACTION_KEY] = ""
         self.assertFalse(HotelEngine._room_start(view))
+
+    def test_red_hourglass_long_hint_reads_past_old_crop_and_walks_to_f(self):
+        self.assertTrue(vision._tier_from_ocr("摩登时代层级难度I"))
+        room = room_view(
+            5, 12, "I", doors=(vision.HOURGLASS_AIM_X,), prompt=False, boss_hint=True,
+        )
+        self.assertTrue(vision.ROOM_START_HINT[2] >= 510)
+        self.assertTrue(vision.room_start_hint(room).endswith("开启战斗"))
+        self.assertEqual(vision.room_evidence(room), ((5, 12), "I"))
+        session = FakeSession()
+
+        def reader(frame):
+            if any(a == ("down", "w") for a in session.actions):
+                return room_view(5, 12, "I", prompt=False, start=True)
+            return room
+
+        combat = Mock()
+        combat.run.return_value = SimpleNamespace(
+            ok=False, message="红沙漏测试战斗停止。",
+            frame=np.zeros((1080, 1920, 3), dtype=np.uint8),
+        )
+        engine = HotelEngine(
+            session, reader=reader, hit_factory=lambda f: None,
+            combat_factory=lambda s: combat,
+        )
+        with patch.object(hotel_engine, "turn_view", side_effect=self.fake_turn):
+            result = engine.run()
+        self.assertEqual(result.message, "红沙漏测试战斗停止。")
+        self.assertEqual(
+            [a for a in session.actions if a[0] in ("down", "up")],
+            [("down", "w"), ("up", "w")],
+        )
+        self.assertEqual([a for a in session.actions if a[0] == "press"], [("press", "f")])
+        combat.run.assert_called_once()
 
     def test_short_battle_hint_in_a_later_room_still_presses_f(self):
         session = FakeSession()
@@ -2662,6 +2746,85 @@ class TestHotelEngine(unittest.TestCase):
             sum(1 for action in session.actions if action[0] == "turn"), 1,
         )
         self.assertNotIn(("press", "f"), session.actions)
+
+    def test_four_twelve_supply_bypasses_heal_then_turns_and_starts_elite_battle(self):
+        session = FakeSession()
+        turns = []
+        held = set()
+        scene = {"x": 1050.0, "base": 1050.0, "shifted": 0.0, "healing": True, "at": 0.0}
+        frames = 0
+
+        def reader(frame):
+            x = int(scene["x"])
+            view = room_view(4, 12, "I", doors=(x,) if 800 <= x <= 1369 else (), prompt=False)
+            if not view.locate(vision.DOOR_SEARCH, scale=view.door_scale):
+                view.locs.pop(vision.DOOR_SEARCH, None)
+            if scene["healing"] or scene.get("fight"):
+                view.texts[vision.INTERACTION] = "恢复生命值"
+                view.texts[vision.INTERACTION_KEY] = "F"
+            if scene["shifted"] >= 640:
+                view = room_view(4, 12, "I", start=True, prompt=False)
+            return view
+
+        def hold(key):
+            if key in ("w", "d") and key not in held:
+                scene["base"] = scene["x"]
+                scene["shifted"] = 0.0
+                scene.pop("fight", None)
+            held.symmetric_difference_update((key,))
+            if not held:
+                scene["healing"] = False
+            session.actions.append(("down" if key in held else "up", key))
+
+        def screen():
+            if "w" in held and "d" in held:
+                scene["shifted"] += 100.0
+                scene["x"] = scene["base"] - scene["shifted"]
+                if scene["shifted"] >= 320:
+                    scene["healing"] = False
+            if "w" in held and "d" not in held and not scene["healing"] and not scene.get("fight"):
+                # Walking straight at the door keeps its badge near the aim
+                # point; only the approach distance grows.
+                scene["shifted"] += 25.0
+            return FakeSession.screen(session)
+
+        def turn(task, session, guard, direction, feature="旅馆", step=None):
+            guard()
+            turns.append((direction, step))
+            session.actions.append(("turn", direction))
+            if step is not None:
+                scene["x"] -= step * 0.25
+            else:
+                scene["x"] += 80.0 * (-1 if direction.startswith("right") else 1)
+
+        def press(key):
+            session.actions.append(("press", key))
+            if key == "f":
+                scene["fight"] = True
+        
+        session.screen = screen
+        session.key_down = hold
+        session.key_up = hold
+        session.press = press
+        combat = Mock()
+        combat.run.return_value = SimpleNamespace(
+            ok=False, message="4/12 精英战斗测试停止。",
+            frame=session.screen(),
+        )
+        engine = HotelEngine(session, reader=reader, hit_factory=lambda f: None, combat_factory=lambda s: combat)
+        with patch.object(hotel_engine, "turn_view", side_effect=turn):
+            for _ in range(30):
+                result = engine.run()
+                if result is not None and result.message != "旅馆初始页面尚未稳定，稍后继续等待。":
+                    break
+        self.assertEqual(result.message, "4/12 精英战斗测试停止。")
+        self.assertEqual(
+            session.actions,
+            [("down", "w"), ("down", "d"), ("up", "d"), ("up", "w"),
+             ("turn", "right_fine"), ("turn", "right_fine"),
+             ("down", "w"), ("up", "w"), ("press", "f")],
+        )
+        combat.run.assert_called_once()
 
     def test_hourglass_badge_turns_then_walks_and_starts_the_battle(self):
         session = FakeSession()
@@ -4302,6 +4465,142 @@ class TestHotelEngine(unittest.TestCase):
         self.assertIn("left", action.key)
         self.assertIn("战斗门", action.label)
         self.assertNotIn("随机事件", action.label)
+
+    @staticmethod
+    def _fifth_room_view(
+        *, doors=(), waypoint_x=1047, current=5, total=12, prompt=True,
+        start=False,
+    ):
+        view = room_view(
+            current, total, "I", prompt=prompt, doors=doors, start=start,
+        )
+        if waypoint_x is not None:
+            view.locs[vision.FIFTH_ROOM_WAYPOINT_SEARCH] = (
+                OcrWord(
+                    vision.FINAL_REWARD_LABEL,
+                    x=waypoint_x - 23, y=470, width=46, height=18,
+                ),
+            )
+        return view
+
+    def _fifth_room_engine(self, reader):
+        session, engine = self._room_engine(reader)
+        engine.last_progress = (5, 12)
+        return session, engine
+
+    def test_fifth_room_without_a_door_turns_toward_the_lodging_reward_label(self):
+        view = self._fifth_room_view()
+        session, engine = self._fifth_room_engine(lambda frame: view)
+        action = engine._next_action(view, view.frame)
+        self.assertIsNotNone(action)
+        self.assertEqual(action.kind, "turn")
+        self.assertIn("right", action.key)
+        self.assertIn("住宿激励", action.label)
+        self.assertEqual(action.anchor_x, 1047)
+        self.assertNotEqual((action.kind, action.key), ("press", "f"))
+
+    def test_fifth_room_centered_waypoint_walks_forward(self):
+        view = self._fifth_room_view(waypoint_x=960)
+        session, engine = self._fifth_room_engine(lambda frame: view)
+        action = engine._next_action(view, view.frame)
+        self.assertEqual((action.kind, action.key), ("walk_fifth", "w"))
+        self.assertIn("住宿激励", action.label)
+
+    def test_fifth_room_waypoint_is_only_used_in_room_five(self):
+        for current, total in ((4, 12), (12, 12)):
+            with self.subTest(current=current):
+                view = self._fifth_room_view(current=current, total=total)
+                session, engine = self._room_engine(lambda frame: view)
+                engine.last_progress = (current, total)
+                action = engine._next_action(view, view.frame)
+                self.assertIsNotNone(action)
+                self.assertEqual(action.kind, "turn")
+                self.assertNotIn("住宿激励", action.label)
+
+    def test_fifth_room_battle_door_wins_over_waypoint_and_clears_memory(self):
+        view = self._fifth_room_view(doors=(vision.DOOR_AIM_X,))
+        session, engine = self._fifth_room_engine(lambda frame: view)
+        engine._fifth_waypoint_x = 1047
+        engine._fifth_waypoint_seen_at = 0.0
+        action = engine._next_action(view, view.frame)
+        self.assertEqual((action.kind, action.key), ("walk", "w"))
+        self.assertIn("战斗门", action.label)
+        self.assertIsNone(engine._fifth_waypoint_x)
+        self.assertIsNone(engine._fifth_waypoint_seen_at)
+
+    def test_fifth_room_waypoint_turn_sample_never_teaches_the_door_gain(self):
+        session, engine = self._fifth_room_engine(lambda frame: None)
+        engine._door_turn_sample = (1000, -8, 0.0)
+        engine._door_turn_sample_source = "door"
+        engine._learn_door_gain(1020, 0.0, source="fifth")
+        self.assertIsNone(engine._door_turn_sample)
+        self.assertIsNone(engine._door_gain)
+        engine._door_turn_sample = (1000, 10, 0.0)
+        engine._door_turn_sample_source = "fifth"
+        engine._learn_door_gain(980, 0.0, source="fifth")
+        self.assertIsNone(engine._door_turn_sample)
+        self.assertAlmostEqual(engine._door_gain, 2.0)
+
+    def test_fifth_room_turn_records_its_waypoint_anchor_and_source(self):
+        session, engine = self._fifth_room_engine(lambda frame: None)
+        with patch.object(hotel_engine, "turn_view", side_effect=self.fake_turn):
+            engine._execute(vision.HotelAction(
+                "turn", "转向对准住宿激励路标",
+                key="right_small", step=8, anchor_x=1047,
+            ))
+        self.assertEqual(engine._door_turn_sample[:2], (1047, 8))
+        self.assertEqual(engine._door_turn_sample_source, "fifth")
+
+    def test_fifth_room_waypoint_walk_switches_to_door_and_starts_battle(self):
+        session = FakeSession()
+        combat = Mock()
+        combat.run.return_value = SimpleNamespace(
+            ok=False, message="测试用战斗停止。", frame=None,
+        )
+        held = {}
+
+        def reader(frame):
+            downs = sum(1 for a in session.actions if a == ("down", "w"))
+            ups = sum(1 for a in session.actions if a == ("up", "w"))
+            turns = sum(1 for a in session.actions if a[0] == "turn")
+            if downs == 0:
+                if turns == 0:
+                    return self._fifth_room_view()
+                return self._fifth_room_view(waypoint_x=960)
+            if downs == 1 and ups == 0:
+                if held.get("first") is None:
+                    held["first"] = session.time
+                if session.time - held["first"] >= 0.16:
+                    # A battle door becomes readable while W is still held.
+                    return self._fifth_room_view(doors=(vision.DOOR_AIM_X,))
+                return self._fifth_room_view(waypoint_x=960)
+            if downs == 1 and ups == 1:
+                return self._fifth_room_view(doors=(vision.DOOR_AIM_X,))
+            if downs == 2 and ups == 1:
+                if held.get("second") is None:
+                    held["second"] = session.time
+                if session.time - held["second"] >= 0.16:
+                    return room_view(5, 12, "I", start=True, doors=())
+                return self._fifth_room_view(doors=(vision.DOOR_AIM_X,))
+            return room_view(5, 12, "I", start=True, doors=())
+
+        engine = HotelEngine(
+            session, mode="lowest", reader=reader, hit_factory=lambda f: None,
+            combat_factory=lambda s: combat, resume=True,
+        )
+        with patch.object(hotel_engine, "turn_view", side_effect=self.fake_turn):
+            result = engine.run()
+        self.assertFalse(result.ok)
+        self.assertEqual(result.message, "测试用战斗停止。")
+        self.assertEqual(
+            [a for a in session.actions if a[0] in ("down", "up")],
+            [("down", "w"), ("up", "w"), ("down", "w"), ("up", "w")],
+        )
+        self.assertIn(("turn", "right_small"), session.actions)
+        self.assertEqual(
+            [a for a in session.actions if a[0] == "press"], [("press", "f")],
+        )
+        combat.run.assert_called_once()
 
 
 class FakeCombatSession:

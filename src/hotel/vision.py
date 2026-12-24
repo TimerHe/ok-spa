@@ -68,6 +68,14 @@ FINAL_FINE_PX = 70
 FINAL_SMALL_PX = 300
 FINAL_TARGET_Y_MIN = 100
 FINAL_TARGET_Y_MAX = 480
+# In the fifth room (template 62) the distant door badge can fade out while
+# the floating lodging-reward label is still readable.  That label is only a
+# temporary walking waypoint there: never an interaction target.  It sits
+# lower than the final-room labels, so search a taller region and do not reuse
+# the final-room vertical bound.
+FIFTH_ROOM_WAYPOINT_SEARCH = (320, 40, 1880, 660)
+FIFTH_ROOM_WAYPOINT_Y_MIN = 100
+FIFTH_ROOM_WAYPOINT_Y_MAX = 620
 # A fight room's hourglass carries the same floating battle badge as a door
 # (for example 精英战斗).  Unlike a door badge, it floats directly above the
 # glass, so the horizontal aim point is the screen centre.
@@ -116,7 +124,9 @@ ROOM_HUD_TIGHT = (30, 240, 290, 275)
 ROOM_HUD_MID = (50, 238, 370, 276)
 ROOM_PROMPT = (20, 280, 510, 335)
 ROOM_COUNTER = (49, 111, 160, 187)
-ROOM_START_HINT = (72, 287, 365, 328)
+# 红沙漏的完整提示比选门提示长：「与目标交互后开启战斗」右端超过 365 px。
+# 保留同一行的裁剪高度，向右覆盖 ROOM_PROMPT，避免截断后误判为没有沙漏。
+ROOM_START_HINT = (72, 287, 510, 328)
 # The floating badge can sit high in the frame when the player is close to a
 # door; template 41 has the battle icon around y=90 and its label around y=124.
 # Keep the search area above the old 140px line so those doors are not missed.
@@ -228,6 +238,9 @@ class HotelAction:
     key: str | None = None
     tier: str | None = None
     step: int | None = None
+    # Optional camera-gain anchor for a turn that is not tied to a door badge.
+    # ``None`` keeps the existing door/anchor behaviour.
+    anchor_x: int | None = None
 
 
 @dataclass(frozen=True)
@@ -247,6 +260,11 @@ def _clean(text) -> str:
     if not isinstance(text, str):
         return ""
     return "".join(unicodedata.normalize("NFKC", text).split())
+
+
+def room_start_hint(view: FrameView) -> str:
+    """Read the full battle/rest hint; red hourglasses have a longer line."""
+    return _clean(view.text(ROOM_START_HINT, scale=view.text_scale))
 
 
 class FrameView:
@@ -821,6 +839,33 @@ def final_room_target(
     return (x, y)
 
 
+def fifth_room_waypoint(view: FrameView) -> tuple[int, int] | None:
+    """Return the floating 住宿激励 label used as a temporary room-5 waypoint.
+
+    The caller must only use this while no door target is visible, must switch
+    back to a door as soon as one is recognized, and must never press F from
+    this label alone.  The wider lower range covers the label position seen in
+    template 62 (about y=470) at long range.
+    """
+    candidates: list[tuple[int, int, int]] = []
+    for word in view.locate(FIFTH_ROOM_WAYPOINT_SEARCH, scale=view.door_scale):
+        if FINAL_REWARD_LABEL not in _door_key(word.text):
+            continue
+        x, y = word.center
+        if not (FIFTH_ROOM_WAYPOINT_Y_MIN <= y <= FIFTH_ROOM_WAYPOINT_Y_MAX):
+            continue
+        if word.width < 20 or word.width > 360 or word.height < 10:
+            continue
+        candidates.append((x, y, word.width))
+    if not candidates:
+        return None
+    x, y, _width = min(
+        candidates,
+        key=lambda item: (abs(item[0] - FINAL_AIM_X), item[1]),
+    )
+    return (x, y)
+
+
 def shop_exit_action(view: FrameView) -> HotelAction | None:
     """Leave the shop page without touching any purchase control."""
     if view.text(ROOM_TITLE, scale=view.text_scale) != "商店":
@@ -1336,7 +1381,7 @@ def final_boss_action(view: FrameView) -> HotelAction | None:
     ``与目标交互后开启战斗`` was readable before the battle began.  Callers
     must already have confirmed that this is the final room.
     """
-    hint = view.text(ROOM_START_HINT, scale=view.text_scale)
+    hint = room_start_hint(view)
     if "与目标交互后开启战斗" not in hint:
         return None
     if "选择一扇门" in hint:
