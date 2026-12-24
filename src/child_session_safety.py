@@ -586,6 +586,49 @@ def _patch_agent_server(agent_server: Any, path: str) -> None:
         _relaunch_elevated._ok_spa_original = agent_server._relaunch_elevated  # type: ignore[attr-defined]
         agent_server._relaunch_elevated = _relaunch_elevated
 
+    if not getattr(agent_server.run, "_ok_spa_safety", False):
+        original_run = agent_server.run
+
+        def run(project_dir, elevated_relaunch=False, any_session=False):
+            # The sign-in autostart shortcut starts this wrapper without
+            # ``--elevated``.  With "Run the agent as admin" enabled the stock
+            # agent answers that by ShellExecuteW("runas") inside the child
+            # session, which is the Python UAC prompt nobody can answer
+            # unattended.  A non-elevated process cannot elevate silently, so
+            # let this fallback instance exit instead: the host launches the
+            # real agent through the linked elevated token or its SYSTEM task.
+            is_child, _reason = agent_server.win_api.in_child_session()
+            if (
+                (is_child or any_session)
+                and not elevated_relaunch
+                and not agent_server.win_api.is_elevated()
+            ):
+                config = (
+                    agent_server.protocol.read_json(
+                        agent_server.protocol.config_file(project_dir)
+                    )
+                    or {}
+                )
+                if config.get("elevate", True):
+                    agent_server.AgentLog(project_dir)(
+                        f"agent start pid={os.getpid()} "
+                        f"session={agent_server.win_api.current_session_id()} "
+                        f"child={is_child} elevated=False; elevate is enabled, so the "
+                        "sign-in autostart fallback will not relaunch through UAC in "
+                        "the child session; waiting for the host to launch the "
+                        "elevated agent"
+                    )
+                    return 0
+            return original_run(
+                project_dir,
+                elevated_relaunch=elevated_relaunch,
+                any_session=any_session,
+            )
+
+        run._ok_spa_safety = True  # type: ignore[attr-defined]
+        run._ok_spa_original = original_run  # type: ignore[attr-defined]
+        agent_server.run = run
+
 
 def install_agent_safety(wrapper_script: str | None = None) -> bool:
     """Patch the stock child-session agent in-process.

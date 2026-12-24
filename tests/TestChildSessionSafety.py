@@ -216,7 +216,14 @@ class TestAgentAndHostPatches(unittest.TestCase):
         def fake_relaunch(project_dir, log):
             return False
 
-        fake_server = types.SimpleNamespace(Agent=FakeAgent, _relaunch_elevated=fake_relaunch)
+        def fake_run(project_dir, elevated_relaunch=False, any_session=False):
+            raise AssertionError("stock run")
+
+        fake_server = types.SimpleNamespace(
+            Agent=FakeAgent,
+            _relaunch_elevated=fake_relaunch,
+            run=fake_run,
+        )
         safety._patch_agent_server(fake_server, "wrapper.py")
         agent = FakeAgent()
 
@@ -257,6 +264,7 @@ class TestAgentAndHostPatches(unittest.TestCase):
             agent_server.Agent.handle,
             agent_server.Agent.restart,
             agent_server._relaunch_elevated,
+            agent_server.run,
         )
         try:
             safety.install_agent_safety("wrapper.py")
@@ -264,11 +272,20 @@ class TestAgentAndHostPatches(unittest.TestCase):
             self.assertTrue(getattr(agent_server.Agent.handle, "_ok_spa_safety", False))
             self.assertTrue(getattr(agent_server.Agent.restart, "_ok_spa_safety", False))
             self.assertTrue(getattr(agent_server._relaunch_elevated, "_ok_spa_safety", False))
+            self.assertTrue(getattr(agent_server.run, "_ok_spa_safety", False))
             handle = agent_server.Agent.handle
+            run = agent_server.run
             safety.install_agent_safety("other.py")
             self.assertIs(agent_server.Agent.handle, handle)
+            self.assertIs(agent_server.run, run)
         finally:
-            host.agent_script, agent_server.Agent.handle, agent_server.Agent.restart, agent_server._relaunch_elevated = originals
+            (
+                host.agent_script,
+                agent_server.Agent.handle,
+                agent_server.Agent.restart,
+                agent_server._relaunch_elevated,
+                agent_server.run,
+            ) = originals
 
     def test_host_interaction_raises_only_for_probe_refusals(self):
         from ok.child_session.protocol import AgentError
@@ -307,6 +324,213 @@ class TestAgentAndHostPatches(unittest.TestCase):
                     for part in attribute.split("."):
                         value = getattr(value, part)
                     self.assertIsNotNone(value)
+
+
+class TestAgentElevationFallback(unittest.TestCase):
+    """The sign-in autostart shortcut must never raise a UAC prompt in the
+    child session; the host launches the real agent instead."""
+
+    class FakeAgent:
+        def handle(self, cmd, req):
+            return {"ok": True}, None
+
+        def restart(self):
+            pass
+
+    class FakeLog:
+        def __init__(self, project_dir):
+            self.project_dir = project_dir
+            self.lines = []
+
+        def __call__(self, message):
+            self.lines.append(message)
+
+    def _server(self, *, is_child=True, elevated=False, config=None, elevated_relaunch=False):
+        calls = []
+        logs = []
+
+        class RecordingLog(self.FakeLog):
+            def __init__(self, project_dir):
+                super().__init__(project_dir)
+                logs.append(self)
+
+        def original_run(project_dir, elevated_relaunch=False, any_session=False):
+            calls.append((project_dir, elevated_relaunch, any_session))
+            return 7
+
+        fake_win = types.SimpleNamespace(
+            in_child_session=lambda: (is_child, "test"),
+            is_elevated=lambda: elevated,
+            current_session_id=lambda: 2,
+        )
+        fake_protocol = types.SimpleNamespace(
+            read_json=lambda path: config,
+            config_file=lambda project_dir: "agent-config.json",
+        )
+        server = types.SimpleNamespace(
+            Agent=self.FakeAgent,
+            AgentLog=RecordingLog,
+            win_api=fake_win,
+            protocol=fake_protocol,
+            _relaunch_elevated=lambda project_dir, log: calls.append("uac") or True,
+            run=original_run,
+        )
+        safety._patch_agent_server(server, "wrapper.py")
+        return server, calls, logs
+
+    def test_signin_fallback_exits_instead_of_asking_for_uac(self):
+        for config in ({"elevate": True}, {}, None):
+            with self.subTest(config=config):
+                server, calls, logs = self._server(config=config)
+                self.assertEqual(server.run("D:/project"), 0)
+                self.assertEqual(calls, [])
+                self.assertEqual(len(logs), 1)
+                self.assertEqual(logs[0].project_dir, "D:/project")
+                message = "\n".join(logs[0].lines)
+                self.assertIn("will not relaunch through UAC", message)
+                self.assertIn("waiting for the host", message)
+
+    def test_host_launches_reach_the_stock_run(self):
+        cases = (
+            ("elevated launch", {"elevated_relaunch": True}),
+            ("already elevated", {"elevated": True}),
+            ("admin option off", {"config": {"elevate": False}}),
+            ("not in a child session", {"is_child": False}),
+        )
+        for label, kwargs in cases:
+            with self.subTest(case=label):
+                server, calls, logs = self._server(**kwargs)
+                self.assertEqual(server.run("D:/project", True, True), 7)
+                self.assertEqual(calls, [("D:/project", True, True)])
+                self.assertEqual(logs, [])
+
+    def test_installed_agent_never_asks_for_uac_from_autostart(self):
+        from ok.child_session import agent_server, host
+
+        originals = (
+            host.agent_script,
+            agent_server.Agent.handle,
+            agent_server.Agent.restart,
+            agent_server._relaunch_elevated,
+            agent_server.run,
+        )
+        logs = []
+        try:
+            self.assertTrue(safety.install_agent_safety("wrapper.py"))
+
+            class RecordingLog(self.FakeLog):
+                def __init__(self, project_dir):
+                    super().__init__(project_dir)
+                    logs.append(self)
+
+            fake_win = types.SimpleNamespace(
+                in_child_session=lambda: (True, "test"),
+                is_elevated=lambda: False,
+                current_session_id=lambda: 2,
+            )
+            fake_protocol = types.SimpleNamespace(
+                read_json=lambda path: {"elevate": True},
+                config_file=lambda project_dir: "agent-config.json",
+            )
+            with (
+                patch.object(agent_server, "win_api", fake_win),
+                patch.object(agent_server, "protocol", fake_protocol),
+                patch.object(agent_server, "AgentLog", RecordingLog),
+                patch.object(
+                    agent_server,
+                    "_relaunch_elevated",
+                    side_effect=AssertionError("must not ask for UAC"),
+                ) as relaunch,
+                patch.object(
+                    agent_server,
+                    "_single_instance",
+                    side_effect=AssertionError("must not serve"),
+                ) as single_instance,
+                patch.object(
+                    agent_server,
+                    "Agent",
+                    side_effect=AssertionError("must not serve"),
+                ) as agent_class,
+            ):
+                result = agent_server.run("D:/project")
+            self.assertEqual(result, 0)
+            relaunch.assert_not_called()
+            single_instance.assert_not_called()
+            agent_class.assert_not_called()
+            self.assertEqual(len(logs), 1)
+            self.assertIn("will not relaunch through UAC", "\n".join(logs[0].lines))
+        finally:
+            (
+                host.agent_script,
+                agent_server.Agent.handle,
+                agent_server.Agent.restart,
+                agent_server._relaunch_elevated,
+                agent_server.run,
+            ) = originals
+
+    def test_installed_agent_serves_when_host_requests_elevation(self):
+        from ok.child_session import agent_server, host
+
+        originals = (
+            host.agent_script,
+            agent_server.Agent.handle,
+            agent_server.Agent.restart,
+            agent_server._relaunch_elevated,
+            agent_server.run,
+        )
+        served = []
+
+        class FakeAgent:
+            def __init__(self, project_dir, log):
+                served.append(("init", project_dir))
+
+            def close_startup_apps(self):
+                pass
+
+            def dismiss_system_app_errors(self):
+                pass
+
+            def serve(self):
+                served.append(("serve",))
+
+        try:
+            self.assertTrue(safety.install_agent_safety("wrapper.py"))
+            fake_win = types.SimpleNamespace(
+                in_child_session=lambda: (True, "test"),
+                is_elevated=lambda: False,
+                current_session_id=lambda: 2,
+            )
+            fake_protocol = types.SimpleNamespace(
+                read_json=lambda path: {"elevate": True},
+                config_file=lambda project_dir: "agent-config.json",
+            )
+            mutex = types.SimpleNamespace(Close=lambda: served.append(("closed",)))
+            with (
+                patch.object(agent_server, "win_api", fake_win),
+                patch.object(agent_server, "protocol", fake_protocol),
+                patch.object(agent_server, "AgentLog", self.FakeLog),
+                patch.object(
+                    agent_server,
+                    "_relaunch_elevated",
+                    side_effect=AssertionError("must not ask for UAC"),
+                ) as relaunch,
+                patch.object(agent_server, "_single_instance", return_value=mutex),
+                patch.object(agent_server, "Agent", FakeAgent),
+            ):
+                result = agent_server.run("D:/project", elevated_relaunch=True)
+            self.assertEqual(result, 0)
+            relaunch.assert_not_called()
+            self.assertIn(("init", "D:/project"), served)
+            self.assertIn(("serve",), served)
+            self.assertIn(("closed",), served)
+        finally:
+            (
+                host.agent_script,
+                agent_server.Agent.handle,
+                agent_server.Agent.restart,
+                agent_server._relaunch_elevated,
+                agent_server.run,
+            ) = originals
 
 
 if __name__ == "__main__":

@@ -201,9 +201,13 @@ CHILD_SESSION_AGENT_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "ok.child_session.host": ("agent_script",),
     "ok.child_session.agent_server": (
         "Agent",
+        "AgentLog",
         "Agent.handle",
         "Agent.restart",
         "_relaunch_elevated",
+        "protocol",
+        "run",
+        "win_api",
     ),
 }
 
@@ -213,6 +217,7 @@ CHILD_SESSION_AGENT_SIGNATURES: dict[str, dict[str, tuple[str, ...]]] = {
         "Agent.handle": ("self", "cmd", "req"),
         "Agent.restart": ("self",),
         "_relaunch_elevated": ("project_dir", "log"),
+        "run": ("project_dir", "elevated_relaunch", "any_session"),
     },
 }
 
