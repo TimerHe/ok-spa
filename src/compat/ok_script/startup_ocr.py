@@ -2,9 +2,9 @@
 
 This is a deliberately narrow compatibility seam.  StartController runs
 before a task exists, so there is no BaseTask on which to call ``ocr()``.
-The executor's public ``next_frame`` and ``ocr_lib`` methods are sufficient
-for the configured OnnxOCR backend; this module only maps its native result
-to immutable words for the startup hot-update recognizer.  It never clicks,
+The executor's public capture method and ``ocr_lib`` are sufficient for the
+configured OnnxOCR backend; this module only maps its native result to
+immutable words for the startup hot-update recognizer.  It never clicks,
 registers a lease or modifies executor state beyond asking for one frame.
 """
 
@@ -34,7 +34,16 @@ def scan_startup_ocr_words(executor, *, frame_timeout: float = STARTUP_OCR_FRAME
     if executor is None:
         return None
     try:
-        frame = executor.next_frame(time_out=frame_timeout)
+        # start_device() runs before TaskExecutor.start(), so executor.paused
+        # is still True here.  TaskExecutor.next_frame() waits for the pause
+        # to clear and never returns on that path; ask the capture method for
+        # one frame directly, as launch_login does while the executor is paused.
+        method = getattr(executor, 'method', None)
+        get_frame = getattr(method, 'get_frame', None)
+        if not callable(get_frame):
+            logger.warning('startup hot-update OCR unavailable: executor has no capture method')
+            return None
+        frame = get_frame(busy_wait=frame_timeout)
         if frame is None:
             return None
         engine = executor.ocr_lib('default')

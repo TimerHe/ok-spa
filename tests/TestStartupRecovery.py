@@ -4,7 +4,11 @@ from unittest.mock import Mock, patch
 
 from src import quick_launch as ql
 from src import startup_recovery as recovery
-from src.compat.ok_script.startup_ocr import _parse_onnx_ocr_result, scan_startup_ocr_words
+from src.compat.ok_script.startup_ocr import (
+    STARTUP_OCR_FRAME_TIMEOUT,
+    _parse_onnx_ocr_result,
+    scan_startup_ocr_words,
+)
 from src.hot_update import HotUpdateError, HotUpdateResult
 
 
@@ -33,30 +37,55 @@ class TestStartupOcr(unittest.TestCase):
             with self.subTest(raw=raw), self.assertRaises((ValueError, TypeError)):
                 _parse_onnx_ocr_result(raw)
 
-    def test_scan_uses_public_executor_frame_and_onnx_engine(self):
+    def test_scan_uses_capture_method_and_onnx_engine(self):
         engine = Mock()
         engine.ocr.return_value = [[[[[0, 0], [10, 0], [10, 10], [0, 10]], ['test', 0.9]]]]
         executor = Mock()
-        executor.next_frame.return_value = 'frame'
+        executor.method.get_frame.return_value = 'frame'
         executor.ocr_lib.return_value = engine
         words = scan_startup_ocr_words(executor, frame_timeout=0.4)
-        executor.next_frame.assert_called_once_with(time_out=0.4)
+        executor.method.get_frame.assert_called_once_with(busy_wait=0.4)
+        executor.next_frame.assert_not_called()
         executor.ocr_lib.assert_called_once_with('default')
         engine.ocr.assert_called_once_with('frame')
         self.assertEqual(words[0].text, 'test')
 
+    def test_scan_never_calls_next_frame_while_executor_is_paused_before_start(self):
+        # start_device() hands us an executor whose start() has not run yet:
+        # ok-script 3.0.31 TaskExecutor.next_frame() would sleep forever there.
+        class PausedBeforeStartExecutor:
+            paused = True
+
+            def __init__(self):
+                self.method = Mock()
+                self.method.get_frame.return_value = 'frame'
+                self.ocr_lib = Mock(return_value=Mock(ocr=Mock(return_value=[])))
+
+            def next_frame(self, time_out=None):
+                raise AssertionError('next_frame blocks forever while paused before start()')
+
+        executor = PausedBeforeStartExecutor()
+        self.assertEqual(scan_startup_ocr_words(executor), [])
+        executor.method.get_frame.assert_called_once_with(busy_wait=STARTUP_OCR_FRAME_TIMEOUT)
+        executor.ocr_lib.assert_called_once_with('default')
+
     def test_scan_reports_unavailable_for_missing_frame_engine_or_bad_result(self):
-        for executor in (None, Mock(**{'next_frame.return_value': None})):
+        for executor in (
+            None,
+            SimpleNamespace(method=None),
+            SimpleNamespace(method=SimpleNamespace(get_frame=None)),
+            Mock(**{'method.get_frame.return_value': None}),
+        ):
             self.assertIsNone(scan_startup_ocr_words(executor))
         no_ocr = Mock()
-        no_ocr.next_frame.return_value = object()
+        no_ocr.method.get_frame.return_value = object()
         no_ocr.ocr_lib.return_value = None
         self.assertIsNone(scan_startup_ocr_words(no_ocr))
         broken = Mock()
-        broken.next_frame.side_effect = RuntimeError('capture failed')
+        broken.method.get_frame.side_effect = RuntimeError('capture failed')
         self.assertIsNone(scan_startup_ocr_words(broken))
         bad = Mock()
-        bad.next_frame.return_value = object()
+        bad.method.get_frame.return_value = object()
         bad.ocr_lib.return_value.ocr.side_effect = RuntimeError('model failed')
         self.assertIsNone(scan_startup_ocr_words(bad))
 
