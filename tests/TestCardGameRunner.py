@@ -652,6 +652,63 @@ class ExceptionAndRetryTests(RunnerTestBase):
 
 
 class CharacterSwitchTests(RunnerTestBase):
+    def test_done_text_requires_equal_positive_counts(self):
+        for text, expected in (
+            ("已通关8/8", True),
+            ("已通关 8/8", True),
+            ("已通 8／8", True),
+            ("已通关3/3", True),
+            ("已通.?3／3", True),
+            ("已通关18/18", True),
+            ("已通关0/0", False),
+            ("已通关7/8", False),
+            ("已通关8/9", False),
+            ("已通关8/80", False),
+        ):
+            with self.subTest(text=text):
+                self.assertIs(runner._cleared(text), expected)
+
+    def test_partial_clear_keeps_challenging_current_character(self):
+        self.s.set_page([L("挑战", 1600, 900), L("已通关 7/8", 500, 250)])
+        r = self.new_runner(mode="campaign")
+        state = {"losses": 0, "errors": 0, "last": None, "tried": False}
+        with mock.patch.object(r, "_campaign_click") as click:
+            self.assertIsNone(r._campaign_body(state))
+        click.assert_called_once_with(1680, 950, 5, action="挑战", retry=True)
+        self.assertNotIn("角色全通", self.s.texts())
+
+    def test_8_of_8_clears_characters_then_stops_when_all_unlocked_done(self):
+        locked = page([L("未解锁", 900, 700), L("解锁条件", 900, 800)])
+        third = page([L("挑战", 1600, 900), L("已通关 8/8", 500, 250)])
+        second = page([L("挑战", 1600, 900), L("已通 8／8", 500, 250)])
+        first = page([L("挑战", 1600, 900), L("已通关8/8", 500, 250)])
+        first["on_click"] = click_transition(second, expected=(1844.0, 530.0))
+        second["on_click"] = click_transition(third, expected=(1844.0, 530.0))
+        third["on_click"] = click_transition(locked, expected=(1844.0, 530.0))
+        self.s.set_page(first)
+        r = self.new_runner(mode="campaign")
+        self.assertEqual(r.run(), "all_cleared")
+        self.assertEqual(self.s.clicks, [
+            (1844.0, 530.0, 1.65), (1844.0, 530.0, 1.65), (1844.0, 530.0, 1.65),
+        ])
+        self.assertEqual(self.s.unexpected, [])
+        self.assertIn("STOP 下一个角色未解锁，全部角色已打完", self.s.texts())
+
+    def test_8_of_8_switches_to_next_character_that_still_needs_challenges(self):
+        second = page([L("挑战", 1600, 900), L("已通关 7/8", 500, 250)])
+        first = page([L("挑战", 1600, 900), L("已通关8/8", 500, 250)])
+        first["on_click"] = click_transition(second, expected=(1844.0, 530.0))
+        self.s.set_page(first)
+        r = self.new_runner(mode="campaign")
+        state = {"losses": 0, "errors": 0, "last": None, "tried": False}
+        with mock.patch.object(r, "_campaign_click") as click:
+            self.assertIsNone(r._campaign_body(state))
+            self.assertIn("角色全通，切到下一个角色", self.s.texts())
+            self.assertIsNone(r._campaign_body(state))
+        click.assert_called_once_with(1680, 950, 5, action="挑战", retry=True)
+        self.assertEqual(self.s.clicks, [(1844.0, 530.0, 1.65)])
+        self.assertEqual(self.s.unexpected, [])
+
     def test_challenge_after_a_win_waits_for_the_button_before_clicking_again(self):
         self.s.set_page([L("红藤秘弈", 145, 49), L("挑战", 1678, 946)])
         r = self.new_runner(mode="campaign")

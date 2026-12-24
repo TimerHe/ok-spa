@@ -117,8 +117,19 @@ FIX = {
 }
 MONEY_BOX = (330, 38, 430, 92)
 
-_DONE_RE = re.compile(r"已通.?3[/／]3")
+# "已通关N/N" with OCR-tolerant spacing/noise; full completion requires the
+# cleared count and the total difficulty count to be equal and greater than 0.
+_DONE_RE = re.compile(r"已通[^\d|]{0,3}?(\d{1,3})\s*[/／]\s*(\d{1,3})(?!\d)")
 _LOCKED_RE = re.compile(r"未解锁|解锁条件")
+
+
+def _cleared(text):
+    return any(
+        int(match[1]) == int(match[2]) > 0
+        for match in _DONE_RE.finditer(str(text))
+    )
+
+
 _STOP_WORDS = (
     "f8", "停止", "中止", "中断", "取消", "退出", "stop", "cancel", "abort",
     "interrupt", "session_locked", "会话已锁",
@@ -793,7 +804,7 @@ class CardGameRunner:
         return readings.pop() if len(readings) == 1 else None
 
     def _switch_character(self):
-        """Advance past every 3/3 character; return switched/all_cleared."""
+        """Advance past every cleared character; return switched/all_cleared."""
         for _hop in range(self.max_character_hops):
             before = self._look()
             ok, ls2 = self._click_verified(
@@ -810,7 +821,7 @@ class CardGameRunner:
             t2 = _text(ls2)
             if _LOCKED_RE.search(t2):
                 return "all_cleared"
-            if _btn(ls2, "挑战") and not _DONE_RE.search(t2):
+            if _btn(ls2, "挑战") and not _cleared(t2):
                 return "switched"
         self._save_debug(self._last_frame, "char_done")
         raise _Stop("切换下一个角色失败（看 char_done）")
@@ -922,7 +933,7 @@ class CardGameRunner:
             self._campaign_click(*FIX["开始竞秘"], 6, action="开始竞秘", retry=True)
             return None
         if _btn(ls, "挑战"):  # character page
-            if _DONE_RE.search(t):  # character done: right arrow -> next character
+            if _cleared(t):  # character done: right arrow -> next character
                 if self.stop_after_one:
                     self._log("当前角色已通关，按设置停止")
                     return "character_cleared"
