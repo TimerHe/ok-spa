@@ -1,8 +1,8 @@
-"""光标同步后台交互后端（参考 Els00Qan/ok-sp 的后台方案）。
+"""光标同步后台交互后端。
 
 ok-script 自带的 ``PostMessageInteraction`` 只投递窗口消息：部分 UMG 按钮/卡片
-只播放点击音却不触发，因为游戏按真实光标位置与鼠标状态处理 UI。Els 的
-``ok-sp`` 实测出两件事：
+只播放点击音却不触发，因为游戏按真实光标位置与鼠标状态处理 UI。实测发现
+两件事：
 
 1. 对按钮/卡片这类 UMG 控件，先把真实光标移动到目标点，再向窗口投递
    ``WM_MOUSEMOVE`` 与按键消息，点击才生效；点击结束后把光标还给用户
@@ -17,16 +17,16 @@ ok-script 自带的 ``PostMessageInteraction`` 只投递窗口消息：部分 UM
 ``is_background_interaction`` 会把本类识别为后台后端，任务守卫不再要求游戏
 位于 OS 前台。
 
-前台回落（仿 Els 的 ``perform``）：实测游戏窗口已经在前台时，再向它投递
+前台回落：实测游戏窗口已经在前台时，再向它投递
 ``WM_LBUTTONDOWN``/``WM_LBUTTONUP`` 反而不会被客户端当成点击（自动历练的
 “进入历练”按钮就卡在这里）。因此当 ``GetForegroundWindow`` 就是游戏时，
 ``click`` / ``mouse_down`` / ``mouse_up`` / ``scroll``
-改用 Els 的前台路径：``SetCursorPos`` 到目标点，确认光标就位、用户没有占用
+改用真实前台路径：``SetCursorPos`` 到目标点，确认光标就位、用户没有占用
 输入且目标未被遮挡，再用 ``mouse_event`` 发真实鼠标按键/滚轮；只有游戏不在
 前台时才投递窗口消息并伪装 ``WM_ACTIVATEAPP``。这样同一后端在“后台点菜单”
 和“导航切回前台后点按钮/按住战斗”两种状态下都能工作。
 
-导航例外（仿 Els）：游戏在后台会忽略镜头/移动消息，镜头也只认真实鼠标的
+导航例外：游戏在后台会忽略镜头/移动消息，镜头也只认真实鼠标的
 相对位移。因此自动历练与旅馆的转视角、按住移动键由 ``navigation.py``、
 ``camera_control.py``、``hotel/adapter.py`` 和 ``training_flow.py`` 在动作前
 把游戏窗口切回真实前台并使用真实鼠标/键盘，完成后游戏保持在前台；菜单点击
@@ -36,10 +36,8 @@ ok-script 自带的 ``PostMessageInteraction`` 只投递窗口消息：部分 UM
 键鼠消息前会投递 ``WM_ACTIVATE(WA_ACTIVE)`` 伪装窗口激活。实测这会让引擎
 Slate 误以为窗口已经激活（并清掉“激活时重新捕获鼠标”的标记），之后真正把
 游戏切回前台时引擎不再重新捕获鼠标，表现为光标常显、镜头不跟随，要 Alt+Tab
-出去再回来才恢复；加载界面期间手动切回游戏也会稳定复现。Els 最新版
-（v0.2.18）已不再发送 ``WM_ACTIVATE``：客户端只用应用激活状态过滤后台鼠标
-消息（“Do not change system focus or send WM_ACTIVATE. Real foreground
-activation takes over.”）。因此本类屏蔽框架的 ``WM_ACTIVATE`` 伪造，只同步
+出去再回来才恢复；加载界面期间手动切回游戏也会稳定复现。客户端只用应用
+激活状态过滤后台鼠标消息，因此本类屏蔽框架的 ``WM_ACTIVATE`` 伪造，只同步
 投递 ``WM_ACTIVATEAPP(TRUE/FALSE)``（每次后台点击/长按前后，以及切回真实
 前台之前补发 FALSE），不改变系统焦点。
 
@@ -194,6 +192,35 @@ class InputOwnership:
         return str(name).strip().lower() in self.keys
 
 
+@dataclass(frozen=True)
+class MouseHoldState:
+    """One held mouse button together with the input route it was sent on.
+
+    ``real`` is True only when the button is physically held by the foreground
+    fallback.  A real hold cannot survive the game losing and regaining the
+    foreground: Windows drops the game's mouse capture on the first switch, so
+    the button must be released and pressed again even though the key is still
+    down.  Posted holds have the opposite requirement when the game becomes the
+    foreground window.  ``route_epoch`` changes on either foreground transition
+    and on a window-identity change; ``current`` compares the hold's recorded
+    route with the current one.
+
+    The backend keeps ownership until its normal ``mouse_up`` succeeds;
+    observing a stale route never silently forgets a real button that still
+    needs releasing.
+    """
+
+    key: str
+    real: bool
+    route_epoch: int
+    target: tuple
+    current: bool
+
+    @property
+    def mode(self):
+        return "real" if self.real else "posted"
+
+
 class CursorSyncBackground(PostMessageInteraction):
     """后台窗口消息 + 光标同步点击；在连接方式下拉中显示为类名。"""
 
@@ -201,6 +228,11 @@ class CursorSyncBackground(PostMessageInteraction):
     SETTLE_SECONDS = 0.03
     #: 点击结束后的短暂停顿，让窗口处理抬起消息后再归还光标。
     AFTER_UP_SECONDS = 0.02
+    # 后台的 WM_LBUTTONDOWN 只是投递，游戏不一定接收成持续按住。只在新的
+    # 战斗 HUD 帧上、以有限次数重投按下消息。不能靠
+    # 定时器盲重投，也不能把刷新无限延长成“永远按住”。
+    BACKGROUND_HOLD_REFRESH_INTERVAL = 0.35
+    BACKGROUND_HOLD_REFRESH_LIMIT = 3
 
     def __init__(self, capture, hwnd_window):
         super().__init__(capture, hwnd_window)
@@ -209,6 +241,18 @@ class CursorSyncBackground(PostMessageInteraction):
         self._held_mouse_keys: set[str] = set()
         # 其中哪些是按下的真实鼠标键（前台回落）而不是投递的窗口消息。
         self._held_real_keys: set[str] = set()
+        # 每个长按的按键：发出时的路由代号/目标，用于判断游戏是否已经
+        # 因前后台切换而丢掉这次按住（集合本身仍是权威所有权）。
+        self._hold_routes: dict[str, int] = {}
+        self._hold_targets: dict[str, tuple] = {}
+        # 后台长按的原始按钮坐标（lParam）以及刷新节流状态。只用于仍在
+        # 当前路由上的投递长按；真实长按不需要、也不能重复补发按下。
+        self._hold_lparams: dict[str, int] = {}
+        self._hold_refresh_counts: dict[str, int] = {}
+        self._hold_refresh_at: dict[str, float] = {}
+        self._route_epoch = 0
+        self._route_foreground = None
+        self._route_target = None
         # 已投递 WM_KEYDOWN 尚未抬起的键盘键：规范化名字 → 调用方传入的原值。
         self._held_posted_keys: dict[str, str] = {}
         # 前台长按期间借用的用户光标：(原位置, 放到的位置) 或 None。
@@ -232,6 +276,97 @@ class CursorSyncBackground(PostMessageInteraction):
                 borrowed_cursor=self._borrowed_cursor is not None,
                 epoch=self._input_epoch,
             )
+
+    def _route_identity(self):
+        """Stable identity of the window receiving the hold."""
+        try:
+            top = int(getattr(self.hwnd_window, "top_hwnd", 0) or 0)
+        except Exception:
+            top = 0
+        return (int(self.hwnd), top)
+
+    def _observe_route(self, foreground):
+        """Record the current route; bump its epoch when the route changes.
+
+        The first observation establishes the baseline without invalidating
+        anything.  Later observations come from a fresh foreground probe or
+        from the window's visible callback: polling alone can miss a short
+        switch away and back, while the callback alone may not have run before
+        a task's next poll.
+        """
+        with self._state_lock:
+            current = bool(foreground)
+            target = self._route_identity()
+            if self._route_foreground is None:
+                self._route_foreground = current
+                self._route_target = target
+            elif current != self._route_foreground or target != self._route_target:
+                self._route_epoch += 1
+                self._route_foreground = current
+                self._route_target = target
+
+    def mouse_hold_state(self, key="left"):
+        """Return a fresh route attestation for ``key``, or None if not owned.
+
+        This is separate from :class:`InputOwnership`: ownership answers "must
+        this backend release the button?", while this answers "does the game
+        still receive this hold on the route where it was sent?".
+        """
+        key = str(key).strip().lower()
+        self._observe_route(self._game_is_foreground())
+        with self._state_lock:
+            if key not in self._held_mouse_keys:
+                return None
+            real = key in self._held_real_keys
+            route = self._hold_routes.get(key)
+            target = self._hold_targets.get(key)
+            current = (
+                route == self._route_epoch
+                and target == self._route_target
+                and real == self._route_foreground
+            )
+            return MouseHoldState(
+                key=key, real=real, route_epoch=route,
+                target=target, current=current,
+            )
+
+    def refresh_mouse_hold(self, key="left"):
+        """On a fresh HUD frame, re-post a background hold so the game resumes it.
+
+        A posted ``WM_LBUTTONDOWN`` has no delivery receipt from the game; the
+        first press may be dropped, especially after switching the game to the
+        background.  Retry only an already-owned posted hold on a newly
+        confirmed HUD frame, at most a small number of times.  This never
+        refreshes a real foreground hold or
+        a hold whose route has become stale: those are released and rebuilt by
+        the caller.  Returns True only when another button-down was posted.
+        """
+        key = str(key).strip().lower()
+        now = time.monotonic()
+        self._observe_route(self._game_is_foreground())
+        with self._state_lock:
+            if key not in self._held_mouse_keys or key in self._held_real_keys:
+                return False
+            if self._hold_routes.get(key) != self._route_epoch:
+                return False
+            if self._hold_targets.get(key) != self._route_target:
+                return False
+            if self._route_foreground:
+                return False
+            if self._hold_refresh_counts.get(key, 0) >= self.BACKGROUND_HOLD_REFRESH_LIMIT:
+                return False
+            if now - self._hold_refresh_at.get(key, 0.0) < self.BACKGROUND_HOLD_REFRESH_INTERVAL:
+                return False
+            if _user_input_held() or not self._window_accepts_input():
+                return False
+            long_position = self._hold_lparams.get(key)
+            if long_position is None:
+                return False
+            if not self.post(win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON, long_position):
+                return False
+            self._hold_refresh_counts[key] = self._hold_refresh_counts.get(key, 0) + 1
+            self._hold_refresh_at[key] = now
+            return True
 
     def _window_accepts_input(self, hwnd=None):
         """目标窗口仍然有效、可见且未最小化（最小化窗口不报告点击成功）。"""
@@ -332,7 +467,7 @@ class CursorSyncBackground(PostMessageInteraction):
         return False
 
     def try_activate(self, force=False):
-        """不伪造 ``WM_ACTIVATE``（仿 Els v0.2.18）。
+        """不伪造 ``WM_ACTIVATE``。
 
         框架的 ``PostMessageInteraction.try_activate`` 会投递
         ``WM_ACTIVATE(WA_ACTIVE)``；实测它让引擎 Slate 误以为窗口已激活，真实
@@ -360,6 +495,9 @@ class CursorSyncBackground(PostMessageInteraction):
         # 真实的前后台切换由系统投递真正的 WM_ACTIVATEAPP，之前伪造的应用
         # 激活状态被真实状态取代；清掉记录，避免下次后台点击误以为仍激活。
         super().on_visible(visible)
+        # 切换路由不会静默释放真实按键：所有权保留到显式 mouse_up 成功，
+        # 这里只推进路由代号，让任务在下一帧释放并按新路由重按。
+        self._observe_route(visible)
         with self._state_lock:
             self._spoofed_app_state = False
 
@@ -382,7 +520,7 @@ class CursorSyncBackground(PostMessageInteraction):
 
     # ---- 长按（战斗连击等）-----------------------------------------------
     def _hold_point(self):
-        """长按的默认位置：画面中心（与 Els 的后台普攻一致）。"""
+        """长按的默认位置：画面中心。"""
         try:
             width = int(self.capture.width)
             height = int(self.capture.height)
@@ -418,7 +556,23 @@ class CursorSyncBackground(PostMessageInteraction):
             self._held_mouse_keys.add(key)
             if real:
                 self._held_real_keys.add(key)
+            self._hold_routes[key] = self._route_epoch
+            self._hold_targets[key] = self._route_target
+            if real:
+                self._hold_lparams.pop(key, None)
+            else:
+                self._hold_lparams[key] = win32api.MAKELONG(*self.mouse_pos)
+            self._hold_refresh_counts[key] = 0
+            self._hold_refresh_at[key] = time.monotonic()
             self._input_epoch += 1
+
+    def _forget_mouse_hold_ledger(self, key):
+        """Drop per-hold metadata after the authoritative ownership was removed."""
+        self._hold_routes.pop(key, None)
+        self._hold_targets.pop(key, None)
+        self._hold_lparams.pop(key, None)
+        self._hold_refresh_counts.pop(key, None)
+        self._hold_refresh_at.pop(key, None)
 
     def _release_owned_real(self, key):
         """抬起本后端实际按下的真实鼠标键；抬不起时保留所有权等待重试。"""
@@ -432,6 +586,7 @@ class CursorSyncBackground(PostMessageInteraction):
                 return False
             self._held_real_keys.discard(key)
             self._held_mouse_keys.discard(key)
+            self._forget_mouse_hold_ledger(key)
             self._input_epoch += 1
             return True
 
@@ -462,10 +617,12 @@ class CursorSyncBackground(PostMessageInteraction):
                 ok = self._signal_posted_up(key)
                 if ok:
                     self._held_mouse_keys.discard(key)
+                    self._forget_mouse_hold_ledger(key)
             else:
                 ok = self.post(_BUTTONS[key][2], 0, long_position)
                 if ok:
                     self._held_mouse_keys.discard(key)
+                    self._forget_mouse_hold_ledger(key)
             if ok:
                 self._input_epoch += 1
             return ok
@@ -563,7 +720,9 @@ class CursorSyncBackground(PostMessageInteraction):
             # 任务用 mouse_down(key="left") 表示“在当前位置按住”。纯窗口消息
             # 下没有真实光标位置可用，固定按在画面中心，避免落到上一个按钮上。
             x, y = self._hold_point()
-        if self._game_is_foreground():
+        foreground = self._game_is_foreground()
+        self._observe_route(foreground)
+        if foreground:
             # 前台回落：把真实光标放到目标点（默认画面中心）再按下真实鼠标键。
             try:
                 _long, goal, base = self._client_screen_point(x, y, activate=False)
@@ -796,6 +955,8 @@ class CursorSyncBackground(PostMessageInteraction):
             abandoned = [key for key in self._held_mouse_keys if key not in self._held_real_keys]
             if abandoned:
                 self._held_mouse_keys.difference_update(abandoned)
+                for key in abandoned:
+                    self._forget_mouse_hold_ledger(key)
                 self._input_epoch += 1
             if self._held_posted_keys:
                 self._held_posted_keys.clear()

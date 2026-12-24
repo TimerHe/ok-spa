@@ -32,18 +32,16 @@ _KIND_LABELS = {
     "daily_roam": ("日常漫游领奖", "Daily roam reward"),
     "daily_pass": ("日常行令领奖", "Daily pass reward"),
     "daily_plan": ("日常阶段礼领奖", "Daily stage-plan reward"),
-    "daily_signin": ("日常开幕签到领奖", "Daily sign-in reward"),
+    "daily_activity": ("日常活动页领奖", "Daily activity reward"),
     "daily_mail": ("日常邮件领取", "Daily mailbox claim"),
-    "fourteen_day_forecast": ("日常十四日推演领奖", "Daily fourteen-day forecast claim"),
 }
 _TASK_LABELS = {
     "training": ("自动日常（历练步骤）、自动历练", "Auto Daily (training step), Auto Training"),
     "daily_roam": ("自动日常（城中漫游）", "Auto Daily (roam activity)"),
     "daily_pass": ("自动日常（侦探行令）", "Auto Daily (battle pass)"),
     "daily_plan": ("自动日常（阶段计划）", "Auto Daily (stage plan)"),
-    "daily_signin": ("自动日常（开幕签到）", "Auto Daily (sign-in)"),
+    "daily_activity": ("自动日常（活动页）", "Auto Daily (activity rewards)"),
     "daily_mail": ("自动日常（邮件）", "Auto Daily (mailbox)"),
-    "fourteen_day_forecast": ("自动日常（十四日推演）", "Auto Daily (fourteen-day forecast)"),
 }
 _MODE_LABELS = {
     "until_empty": ("刷到体力不足", "Until stamina runs out"),

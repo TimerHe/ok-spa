@@ -196,8 +196,19 @@ def _sell_knower(runner, st, index, money, item_price):
     pitch = 63 if len(held) <= 5 else 55
     for row in sorted(range(len(held)), key=lambda item: abs(item - index)):
         row_y = y0 + row * pitch
-        runner._click(340, row_y, 1.0)
-        lines = runner._look()
+        _, lines = runner._click_verified(
+            340,
+            row_y,
+            lambda fresh: any(
+                str(line.get("t", "")).strip() in ("出售", "卖出")
+                for line in fresh
+            ),
+            name="选择知情者",
+            timeout=1.2,
+            delay=0.2,
+            poll=0.25,
+            before=lines,
+        )
         popup = [
             line for line in lines
             if 400 < line.get("cx", 1e9) < 610 and row_y - 75 < line.get("cy", 1e9) < row_y + 230
@@ -215,7 +226,20 @@ def _sell_knower(runner, st, index, money, item_price):
                     prices.append(int(text.lstrip("+")))
             shown = prices[0] if len(prices) == 1 else _sell_price_crop(runner, button)
             if shown == expected:
-                runner._click(button["cx"], button["cy"], 1.3)
+                _, lines = runner._click_verified(
+                    button["cx"],
+                    button["cy"],
+                    lambda fresh: not any(
+                        str(line.get("t", "")).strip() in ("出售", "卖出")
+                        for line in fresh
+                    ),
+                    name="出售",
+                    timeout=1.5,
+                    delay=0.2,
+                    poll=0.25,
+                    before=lines,
+                    confirm_reads=2,
+                )
                 after = runner._settled_balance(money + shown)
                 lines = runner._look()
                 count = re.search(r"知情者(\d+)/(\d+)", _text(lines))
@@ -231,11 +255,22 @@ def _sell_knower(runner, st, index, money, item_price):
                 runner._save_state()
                 runner._log("出售", name, "返还", shown, "余额", after)
                 return True
-        runner._click(1700, 160, 0.8)
-        lines = runner._look()
-        if not _es_ready(lines) or any(
-            str(line.get("t", "")).strip() in ("出售", "卖出") for line in lines
-        ):
+        ok, lines = runner._click_verified(
+            1700,
+            160,
+            lambda fresh: _es_ready(fresh)
+            and not any(
+                str(line.get("t", "")).strip() in ("出售", "卖出")
+                for line in fresh
+            ),
+            name="关闭出售弹窗",
+            timeout=1.5,
+            delay=0.2,
+            poll=0.25,
+            before=lines,
+            confirm_reads=2,
+        )
+        if not ok:
             raise CardGameExit("出售弹窗未关闭，停止")
         if button:
             break
@@ -325,10 +360,9 @@ class CardGameShop:
                     continue
                 st["pending"] = rec
                 r._save_state()  # remembered in case stopped before purchase is recorded
-                # The click itself only needs to land; balance polling below
-                # confirms the purchase before any state or money is trusted.
-                r._click(x, y, _SHOP_CLICK_SETTLE)
-                after = r._settled_balance(money - cost)
+                after = r._balance_click(
+                    x, y, money, money - cost, name="购买"
+                )
                 if after != money - cost:
                     r._log("交易待核实", money, n, cost, after)
                     return False
@@ -351,11 +385,13 @@ class CardGameShop:
                     for line in ls
                 ):
                     expected = money - 4 - rerolls
-                    r._click(*SHOP_REROLL, _SHOP_CLICK_SETTLE)
                     # Each reroll costs one more than the previous: 4, 5, 6.
                     # Wait adaptively for the deduction, then still require a
                     # second equal read before treating the reroll as settled.
-                    if r._settled_balance(expected) != expected or r._stable_money() != expected:
+                    after = r._balance_click(
+                        *SHOP_REROLL, money, expected, name="更换"
+                    )
+                    if after != expected or r._stable_money() != expected:
                         r._log("更换未确认")
                         return False
                     rerolls += 1
@@ -426,9 +462,11 @@ class CardGameShop:
                     for line in ls
                 ):
                     return True
-                r._click(*SHOP_REROLL, _SHOP_CLICK_SETTLE)
                 expected = money - 4 - rerolls
-                if r._settled_balance(expected) != expected or r._stable_money() != expected:
+                after = r._balance_click(
+                    *SHOP_REROLL, money, expected, name="更换"
+                )
+                if after != expected or r._stable_money() != expected:
                     r._log("更换未确认")
                     return False
                 rerolls += 1
@@ -456,8 +494,9 @@ class CardGameShop:
             rec = None if item["name"] in market.LAGER else policy.rec_for(item)
             st["pending"] = rec
             r._save_state()
-            r._click(x, y, _SHOP_CLICK_SETTLE)
-            after = r._settled_balance(money - item["price"])
+            after = r._balance_click(
+                x, y, money, money - item["price"], name="购买"
+            )
             if after != money - item["price"]:
                 r._log("交易待核实", money, item["name"], item["price"], after)
                 return False

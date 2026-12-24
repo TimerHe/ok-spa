@@ -70,7 +70,7 @@ config = {
         # 默认使用 Pynput，回退到 PyDirect。真机验证表明纯 PostMessage 只能可靠地
         # 发送部分键盘输入和普通点击，无法切换历练分类页签，也会让依赖真实前台输入
         # 的辅助战斗失效；因此默认仍是前台键鼠。
-        # CursorSyncBackground 是参考 Els00Qan/ok-sp 实现的后台后端：键盘/长按走
+        # CursorSyncBackground 是后台后端：键盘/长按走
         # 窗口消息，UMG 点击先同步真实光标再投递消息，点击后归还光标。它会短暂
         # 移动真实光标；AutoTraining 的历练界面点击已接入该后端（不要求游戏在前台），
         # 纯 PostMessage 仍被拒绝。

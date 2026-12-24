@@ -74,11 +74,11 @@ DAILY_STEPS = (
         "Claim the red-dotted stage rewards.",
     ),
     DailyStep(
-        "signin", "Claim Sign-in Rewards", "extras", False,
-        "开幕签到",
-        "实验性 OCR：仅认单张“待领取”卡片；请先校准后再启用。",
-        "Opening sign-in",
-        "Experimental OCR: one confirmed 待领取 card only; calibrate before using.",
+        "activity", "Claim Activity Rewards", "extras", False,
+        "活动页领取",
+        "大世界按活动键（默认 F1，可在键位设置中修改）打开城中大事活动页；若当前是主菜单则点击“城中大事”。只领取明确的“待领取”奖励，并用回执或两帧状态确认。",
+        "Activity page claims",
+        "From the world press the activity key (F1 by default, remappable in key settings) to open the 城中大事 page, or click 城中大事 from the main menu. Claim only explicit 待领取 rewards and confirm with a receipt or two frames.",
     ),
     DailyStep(
         "mail", "Claim Mail Rewards", "extras", False,
@@ -86,13 +86,6 @@ DAILY_STEPS = (
         "实验性 OCR：仅认单个“领取全部 / 一键领取”按钮，不处理单封附件；请先校准。",
         "Mail claim-all",
         "Experimental OCR: one 领取全部 / 一键领取 button only; no single attachments. Calibrate first.",
-    ),
-    DailyStep(
-        "forecast", "Claim Fourteen-day Forecast", "extras", False,
-        "十四日推演",
-        "实验性：仅点明确且唯一的待领取按钮；到账以回执或两帧状态变化确认；歧义/超时即停，不重试。真实 16:9 样本校准前不会点击。",
-        "Fourteen-day Forecast",
-        "Experimental: click one explicit, unambiguous claim button only; the receipt or two stable frames confirm it; ambiguity or timeout stops without retry. No click before real 16:9 calibration.",
     ),
     DailyStep(
         "training", "Run Auto Training", "training", False,
@@ -119,10 +112,14 @@ DAILY_STEPS = (
 STEP_BY_ID = {step.id: step for step in DAILY_STEPS}
 # Keep the opt-in training step ahead of the daily claims, as it was when it
 # ran as an embedded option.  It can still be moved anywhere on the page.
-DEFAULT_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail", "forecast", "gifts", "coffee_idle")
+DEFAULT_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "activity", "mail", "gifts", "coffee_idle")
+_V5_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail", "forecast", "gifts", "coffee_idle")
 _V4_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail", "forecast", "gifts")
 _V3_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail", "gifts")
 _V2_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail")
+_ACTIVITY_LEGACY_IDS = ("signin", "forecast")
+_OLD_ACTIVITY_KEYS = ("Claim Sign-in Rewards", "Claim Fourteen-day Forecast")
+ACTIVITY_CONFIG_KEY = "Claim Activity Rewards"
 STEP_CONFIG_KEYS = tuple(step.config_key for step in DAILY_STEPS)
 
 
@@ -134,7 +131,7 @@ def step_text(step_id: str) -> tuple[str, str, str, str]:
 
 ORDER_KEY = "Daily Plan Order"
 VERSION_KEY = "Daily Plan Version"
-PLAN_VERSION = 5
+PLAN_VERSION = 6
 _LEGACY_PLAN_ORDER = ("estate", "roam", "pass", "plan", "signin", "mail")
 # Compatibility key from the original single-master implementation. It is read
 # once during migration and is deliberately ignored after that: the
@@ -175,18 +172,38 @@ def validate_order(value) -> str | None:
     return None
 
 
+def _collapse_activity(order):
+    """Map legacy sign-in and forecast ids to one activity step in place."""
+    result = []
+    for item in order:
+        if item in _ACTIVITY_LEGACY_IDS:
+            if "activity" not in result:
+                result.append("activity")
+        else:
+            result.append(item)
+    return result
+
+
 def upgrade_order(value):
-    """Accept only complete legacy permutations; keep all user ordering."""
+    """Accept only complete legacy permutations; keep all user ordering.
+
+    The two former opt-in steps (signin and forecast) are represented by one
+    ``activity`` step at the position of whichever came first in the saved
+    order.  Every other step keeps its relative position.
+    """
     if isinstance(value, (list, tuple)) and all(isinstance(x, str) for x in value):
+        if len(value) == len(_V5_PLAN_ORDER) and set(value) == set(_V5_PLAN_ORDER):
+            return _collapse_activity(value)
         if len(value) == len(_V4_PLAN_ORDER) and set(value) == set(_V4_PLAN_ORDER):
-            return [*value, "coffee_idle"]
+            return _collapse_activity([*value, "coffee_idle"])
         if len(value) == len(_V3_PLAN_ORDER) and set(value) == set(_V3_PLAN_ORDER):
-            return [*value, "forecast", "coffee_idle"]
+            return _collapse_activity([*value, "forecast", "coffee_idle"])
         if len(value) == len(_V2_PLAN_ORDER) and set(value) == set(_V2_PLAN_ORDER):
-            return [*value, "gifts", "forecast", "coffee_idle"]
+            return _collapse_activity([*value, "gifts", "forecast", "coffee_idle"])
         legacy = _LEGACY_PLAN_ORDER
         if len(value) == len(legacy) and set(value) == set(legacy):
-            return ["training", *value, "gifts", "forecast", "coffee_idle"]
+            return _collapse_activity(
+                ["training", *value, "gifts", "forecast", "coffee_idle"])
     return value
 
 
@@ -214,11 +231,22 @@ def migrate_plan(config) -> bool:
     if version >= PLAN_VERSION:
         return False
     if version < 2 and not bool(config.get(LEGACY_MASTER_KEY, True)):
+        # The legacy master also governed sign-in.  It becomes the activity
+        # switch in migration; an old off master must not silently re-enable it.
+        config[_OLD_ACTIVITY_KEYS[0]] = False
         for step in DAILY_STEPS:
             # The legacy master only governed the original six steps. Training
             # remains independently opt-in even when upgrading an old off plan.
             if step.id in _LEGACY_PLAN_ORDER and step.group != "estate":
                 config[step.config_key] = False
+    if version < 6:
+        # Merge both old opt-in switches into one activity switch.  Default
+        # config may already carry the new key without either legacy switch;
+        # in that case it is already the live setting and must be preserved.
+        legacy_keys = [key for key in _OLD_ACTIVITY_KEYS if key in config]
+        if legacy_keys:
+            config[ACTIVITY_CONFIG_KEY] = any(
+                bool(config.get(key, False)) for key in legacy_keys)
     saved_order = config.get(ORDER_KEY)
     upgraded = upgrade_order(saved_order)
     if upgraded != saved_order:

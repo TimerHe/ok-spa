@@ -10,10 +10,16 @@ HOME = "HOME"
 MENU = "MENU"
 CITY = "CITY"
 ESTATE = "ESTATE"
+REPORT = "ASSIST_REPORT"
 UNKNOWN = "UNKNOWN"
 
 ESC = "Esc"
 INCOME = "当前可领取"
+ASSIST = "协助完成，可领取奖励"
+ONE_KEY = "一键协助"
+
+ASSIST_CLICK_ATTEMPTS = 3
+ASSIST_RETRY_DELAY = 1.5
 
 EMPTY = (None, None)
 
@@ -124,19 +130,25 @@ class EstateSession:
 class EstateRun:
     """Single-pass ordinary-income controller.
 
-    There is no retry: after the income click the only accepted results are an
-    exact receipt or an explicit stop. Every action invalidates the stability
-    session so only frames captured after that action can drive the next step.
+    The income click is never retried: after it the only accepted results are an
+    exact receipt or an explicit stop. Only the two assist clicks are repeated,
+    at a fixed delay and a bounded number of attempts, while their source page
+    still shows the same target after a stable reading. Every action invalidates
+    the stability session so only frames captured after that action can drive
+    the next step.
     """
 
     def __init__(self, now, *, navigate_timeout=30.0, step_timeout=10.0,
                  loading_timeout=60.0, read_only=False, accept_one_extra=False,
-                 recover_after=3.0):
+                 recover_after=3.0, assist_click_attempts=ASSIST_CLICK_ATTEMPTS,
+                 assist_retry_delay=ASSIST_RETRY_DELAY):
         self.session = EstateSession()
         self.navigate_timeout = float(navigate_timeout)
         self.step_timeout = float(step_timeout)
         self.loading_timeout = float(loading_timeout)
         self.recover_after = float(recover_after)
+        self.assist_click_attempts = max(1, int(assist_click_attempts))
+        self.assist_retry_delay = max(0.0, float(assist_retry_delay))
         self.read_only = read_only
         self.accept_one_extra = accept_one_extra
         self.expected = HOME
@@ -148,6 +160,10 @@ class EstateRun:
         self.finished = False
         self.home = False
         self.pending = None
+        self.assist_pending = None
+        self.assist_done = False
+        self.assist_attempts = 0
+        self.assist_retry_at = 0.0
         self.before = None
         self.after = None
         self.confirmed = False
@@ -195,24 +211,69 @@ class EstateRun:
             self.notes.append(note)
         return self._leave(now)
 
+    def _open_assist_report(self, reading, now):
+        point = reading.buttons.get(ASSIST)
+        if point is None:
+            return self._finish("no_button", "The claimable assist prompt had no unique circular "
+                                 "button beside it on the estate page; no click was sent.")
+        self.assist_pending = ASSIST
+        self.expected = REPORT
+        self.deadline = float(now) + self.step_timeout
+        self.assist_attempts = 1
+        self.assist_retry_at = float(now) + self.assist_retry_delay
+        return self._send(EstateAction("click", ASSIST, point, ESTATE))
+
+    def _one_key_assist(self, reading, now):
+        point = reading.buttons.get(ONE_KEY)
+        if point is None:
+            return self._finish("no_button", "'一键协助' was not a unique target on the assist "
+                                 "report; no click was sent.")
+        self.assist_pending = ONE_KEY
+        self.expected = ESTATE
+        self.deadline = float(now) + self.step_timeout
+        self.assist_attempts = 1
+        self.assist_retry_at = float(now) + self.assist_retry_delay
+        return self._send(EstateAction("click", ONE_KEY, point, REPORT))
+
+    def _retry_assist_click(self, reading, stable, now):
+        """Retry a lost assist click only while its unchanged source page proves it."""
+        if not stable or self.assist_pending not in (ASSIST, ONE_KEY):
+            return None
+        if self.assist_pending == ASSIST:
+            source, label = ESTATE, ASSIST
+        else:
+            source, label = REPORT, ONE_KEY
+        point = reading.buttons.get(label)
+        if reading.view.page != source or point is None:
+            return None
+        if now < self.assist_retry_at:
+            return None
+        if self.assist_attempts >= self.assist_click_attempts:
+            return self._finish(
+                "assist_click_failed",
+                f"'{label}' was still shown after {self.assist_attempts} click attempts; "
+                "the click did not take effect, so the task stopped without further retries.")
+        self.assist_attempts += 1
+        self.assist_retry_at = float(now) + self.assist_retry_delay
+        self.deadline = float(now) + self.step_timeout
+        self.notes.append(
+            f"'{label}' was still shown after click attempt {self.assist_attempts - 1}; "
+            f"retrying the click (attempt {self.assist_attempts} of "
+            f"{self.assist_click_attempts}).")
+        return self._send(EstateAction("click", label, point, source))
+
+    def _after_receipt(self, reading, now):
+        """Handle the optional assist reward before leaving a verified claim."""
+        if reading.buttons.get(ASSIST) is not None:
+            self.notes.append("The assist reward was claimable after the verified income claim; "
+                              "opening the assist report.")
+            return self._open_assist_report(reading, now)
+        return self._leave(now)
+
     def abort(self, outcome="aborted", note=None):
         """Task-side pre-input check failed; no input was sent."""
         self.pending = None
         return self._finish(outcome, note)
-
-    def resume_after_pause(self, now):
-        """Restart the budgets after leaving a story-instance pause overlay.
-
-        The overlay is only left before any claim was sent; the task aborts a
-        run in which a pause shows up after a claim instead of calling this.
-        The frames seen before the pause are discarded so the next decision is
-        made from fresh readings.
-        """
-        self.deadline = float(now) + self.navigate_timeout
-        self.loading_deadline = float(now) + self.loading_timeout
-        self._unreadable_since = None
-        self._last_tick = None
-        self.session.reset()
 
     def _click_or_stop(self, reading, label, expected, now):
         point = reading.buttons.get(label)
@@ -259,6 +320,9 @@ class EstateRun:
             self.expected = MENU
 
         if view.page != self.expected:
+            retry = self._retry_assist_click(reading, stable, now)
+            if retry is not None or self.finished:
+                return retry
             # Loading screens, cutscenes and page transitions are not a stuck
             # step: they pause the step clock and are bounded by the separate
             # loading budget, which restarts whenever the expected page is read.
@@ -274,6 +338,11 @@ class EstateRun:
             if self.pending:
                 return self._finish("unconfirmed",
                                     "Receipt not confirmed before the timeout. Stopped; no retry was made.")
+            if self.assist_pending == ASSIST:
+                return self._finish("timeout", "Timed out before confirming the assist report page; stopped.")
+            if self.assist_pending == ONE_KEY:
+                return self._finish("timeout", "Timed out before confirming the estate page after "
+                                    "the assist report; stopped.")
             if self.returning:
                 text = ("Ordinary-income receipt was verified, but returning to the main screen "
                         "was not confirmed." if self.confirmed
@@ -311,9 +380,16 @@ class EstateRun:
             return self._click_or_stop(reading, "城中动向", CITY, now)
         if view.page == CITY:
             return self._click_or_stop(reading, "地产", ESTATE, now)
+        if view.page == REPORT:
+            return self._one_key_assist(reading, now)
 
         if self.pending == INCOME:
             return self._verify(reading, prev, now)
+        if self.assist_pending == ONE_KEY:
+            self.assist_pending = None
+            self.assist_done = True
+            self.notes.append("Clicked '一键协助' on the assist report and returned to the estate page.")
+            return self._leave(now)
 
         failure = self._failure_view(view, now)
         if failure is not None:
@@ -342,6 +418,11 @@ class EstateRun:
         if self.pending:
             return self._finish("unconfirmed",
                                 "Receipt not confirmed before the timeout. Stopped; no retry was made.")
+        if self.assist_pending == ASSIST:
+            return self._finish("timeout", "Timed out before the assist report became readable; stopped.")
+        if self.assist_pending == ONE_KEY:
+            return self._finish("timeout", "Timed out before the estate page returned after the "
+                                "assist report; stopped.")
         if self.returning:
             text = ("Ordinary-income receipt was verified, but returning to the main screen "
                     "was not confirmed." if self.confirmed
@@ -386,7 +467,7 @@ class EstateRun:
             self.after = view
             self.confirmed = True
             self.outcome = "verified"
-            return self._leave(now)
+            return self._after_receipt(reading, now)
 
         one_extra = (all(value and value > 0 for value in old.amount)
                      and None not in change
@@ -406,7 +487,7 @@ class EstateRun:
             self.after = view
             self.confirmed = True
             self.outcome = "verified"
-            return self._leave(now)
+            return self._after_receipt(reading, now)
         if one_extra:
             return self._finish(
                 "unconfirmed",

@@ -66,7 +66,7 @@ def _default_display_config() -> dict:
     config.update(training_options.TRAINING_DEFAULTS)
     config.update(training_queue.TRAINING_QUEUE_DEFAULTS)
     config[training_options.FOLLOW_GOAL] = training_options.GOAL_CHOOSE
-    for category in training_options.SUPPORTED_CATEGORIES:
+    for category in training_options.PICKER_CATEGORIES:
         config[category] = training_options.CHOOSE
     return config
 

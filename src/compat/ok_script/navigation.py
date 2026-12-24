@@ -1,10 +1,10 @@
-"""后台输入后端下的导航输入适配（仿 Els00Qan/ok-sp）。
+"""后台输入后端下的导航输入适配。
 
 ``CursorSyncBackground`` 只覆盖点击与鼠标长按：键盘仍走 ``PostMessage``，
 镜头转向也只投递 ``WM_MOUSEMOVE`` 窗口消息。游戏转动镜头依赖真实的鼠标
-相对位移，而且游戏位于后台时会忽略镜头与移动消息，所以 Els 的做法是：
-导航（转视角、按住移动键）前先把游戏窗口切回真实前台，再用真实鼠标/键盘
-输入；菜单点击和战斗按键仍可留在后台后端。
+相对位移，而且游戏位于后台时会忽略镜头与移动消息，所以导航（转视角、按住
+移动键）前先把游戏窗口切回真实前台，再用真实鼠标/键盘输入；菜单点击和战斗
+按键仍可留在后台后端。
 
 切回前台之前还要先撤销后台点击伪造的激活状态：按真实失活的顺序补发
 ``WM_ACTIVATEAPP(FALSE)`` 与 ``WM_ACTIVATE(WA_INACTIVE)``（仿 Alt+Tab 回来），
@@ -31,7 +31,7 @@ import time
 from src.compat.ok_script.interactions import is_cursor_sync_interaction
 from src.held_inputs import mark_held, mark_released
 
-#: 切回前台后等待窗口真正激活的时间（Els 在抢回前台后等待 0.10 秒）。
+#: 切回前台后等待窗口真正激活的时间（秒）。
 FOREGROUND_SETTLE_SECONDS = 0.10
 
 _held_lock = threading.RLock()

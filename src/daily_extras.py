@@ -1,20 +1,22 @@
-"""Optional sign-in, mailbox and fourteen-day forecast modules for Daily Automation.
+"""Optional activity-page and mailbox modules for Daily Automation.
 
-Sign-in uses visible Chinese labels and its existing OCR flow.  The mailbox
-uses calibrated visual evidence for its icon-only envelope shortcut and for
-the enabled/disabled claim-all control, because OCR cannot distinguish the
-greyed button from a bright one.  Both modules require repeated fresh readings
-and verify the result before closing it.  Claim clicks are written to the
-durable pending-charge ledger before they are sent (see ``src.daily_rewards``):
-``daily_signin`` and ``daily_mail`` are separate blocking groups, so only the
-module whose own record is unresolved is skipped.
+The merged activity module replaces the former separate 开幕签到 and
+十四日推演 steps.  From the open world it presses the remappable activity key
+(F1 by default) to open 城中大事; from the main menu it clicks the single
+城中大事 entry.  It reads explicit 待领取 labels from the reward grid and
+claims them one at a time.  Already claimed, 待签到 and 明日可领 labels are
+never clicked.
 
-The optional fourteen-day forecast module follows the same ledger-first
-contract with its own blocking group ``fourteen_day_forecast``.  It clicks at
-most one explicit, unambiguous claim action per run and only settles on a
-receipt or two stable frames showing the action gone.  Its page has no real
-16:9 calibration yet (see ``src.daily_extras_reader``), so the shipped reader
-never authorizes a click for it.
+The mailbox uses calibrated visual evidence for its icon-only envelope
+shortcut and for the enabled/disabled claim-all control, because OCR cannot
+distinguish the greyed button from a bright one.  Both modules require
+repeated fresh readings and verify the result before closing it.  Claim clicks
+are written to the durable pending-charge ledger before they are sent (see
+``src.daily_rewards``): ``daily_activity`` and ``daily_mail`` are separate
+blocking groups, so only the module whose own record is unresolved is skipped.
+An activity claim is settled only by a 已获得 receipt or two stable frames
+showing its explicit 待领取 target gone; anything else stays pending for
+manual review and is never retried.
 """
 
 from src import keybindings
@@ -27,22 +29,20 @@ from src.pending_charges import PendingChargeError
 
 
 class DailyExtrasRunner(DailyRewardsRunner):
-    """Claim one ready sign-in card, an explicit mailbox claim-all, or the forecast."""
+    """Claim explicit activity-page rewards and an explicit mailbox claim-all."""
 
-    SECTIONS = ("signin", "mail", "forecast")
-    SECTION_LABELS = {"signin": "开幕签到", "mail": "邮件", "forecast": "十四日推演"}
+    SECTIONS = ("activity", "mail")
+    SECTION_LABELS = {"activity": "活动页", "mail": "邮件"}
     CLAIM_KINDS = {
-        "signin": "daily_signin",
+        "activity": "daily_activity",
         "mail": "daily_mail",
-        "forecast": "fourteen_day_forecast",
     }
     CLAIM_EVIDENCE = {
-        "signin": "开幕签到领取：已获得浮层，或待领取卡片变为已领取/等待",
+        "activity": "活动页领取：已获得浮层，或目标待领取动作连续两帧变为已领取/等待/消失",
         "mail": "邮件一键领取：已获得浮层，或领取按钮连续两帧保持不可领取",
-        "forecast": "十四日推演领取：已获得浮层，或待领取动作连续两帧为已领取/已消失",
     }
-    ENTRY_NAMES = {"signin": "activity", "mail": "mail", "forecast": "fourteen-day forecast"}
-    PAGE_NAMES = {"signin": "开幕签到", "mail": "邮件", "forecast": "十四日推演"}
+    ENTRY_NAMES = {"activity": "activity", "mail": "mail"}
+    PAGE_NAMES = {"activity": "活动页", "mail": "邮件"}
 
     def __init__(self, session, reader=None, stability_timeout=15.0, poll=.35,
                  sections=None, report_unselected=True, clock=None,
@@ -85,11 +85,14 @@ class DailyExtrasRunner(DailyRewardsRunner):
         observing until the navigation deadline and never presses Esc or
         repeats the entry click.  A real failure therefore leaves the failed
         page on screen for the automatic diagnostic screenshot.
+
+        ``activity`` enters from the world with its remappable activity key or
+        from the Esc menu with its single 城中大事 label.  ``mail`` keeps its
+        existing Esc-menu envelope shortcut.
         """
         detect = {
-            "signin": self.reader.signin,
+            "activity": self.reader.activity,
             "mail": self.reader.mail,
-            "forecast": self.reader.forecast,
         }[kind]
         deadline = self._clock() + self.navigation_timeout
         clicked = None
@@ -100,16 +103,6 @@ class DailyExtrasRunner(DailyRewardsRunner):
         while self._clock() < deadline:
             self._check()
             image = self._capture()
-            if self._leave_instance(image):
-                # The pause overlay was left and the world HUD is back.  The
-                # Esc that opened the overlay must not count as "already
-                # pressed": from the world it is what opens the main menu.
-                clicked = None
-                back_sent = False
-                unknown_escape_done = False
-                unknown_since = None
-                missing_menu_since = None
-                continue
             if detect(image) is not None:
                 return
             now = self._clock()
@@ -118,17 +111,6 @@ class DailyExtrasRunner(DailyRewardsRunner):
                 unknown_since = None
                 missing_menu_since = None
                 continue
-            # Prefer the hub tab before testing the world HUD: newer clients can
-            # keep the world keycaps visible underneath a full-screen hub.
-            if kind == "signin" and clicked in (None, "entry"):
-                tab = self.reader.signin_tab(image)
-                if tab is not None:
-                    self._click(*tab)
-                    clicked = "tab"
-                    unknown_since = None
-                    missing_menu_since = None
-                    self._wait(.6)
-                    continue
             if self.reader.is_menu(gray(image)):
                 unknown_since = None
                 if clicked is not None:
@@ -153,16 +135,18 @@ class DailyExtrasRunner(DailyRewardsRunner):
                 self._wait(.6)
                 continue
             missing_menu_since = None
-            if clicked is None and self._is_world(image):
+            if clicked is None and not back_sent and self._is_world(image):
                 unknown_since = None
-                if back_sent:
-                    # We already pressed Esc.  A slow menu transition must not
-                    # turn into a second Esc that opens and closes it again.
-                    self._wait(self.poll)
-                    continue
-                self._press(keybindings.key_for("back"))
-                back_sent = True
-                self._wait(.55)
+                if kind == "activity":
+                    # The world HUD can remain visible under a slow-loading hub,
+                    # so mark the hotkey as spent before waiting for the page.
+                    self._press(keybindings.key_for("activity"))
+                    clicked = "hotkey"
+                    self._wait(.6)
+                else:
+                    self._press(keybindings.key_for("back"))
+                    back_sent = True
+                    self._wait(.55)
                 continue
             if clicked is not None or back_sent:
                 # In-flight navigation: loading frames are not a reason to
@@ -188,49 +172,75 @@ class DailyExtrasRunner(DailyRewardsRunner):
             code=f"{kind}_page",
         )
 
-    # ---- 开幕签到 ---------------------------------------------------
-    def _signin(self):
-        self._check_pending("signin")
-        self._note("Daily extras · 开幕签到 (daily sign-in)")
-        self._open_extra("signin")
+    # ---- 活动页（城中大事）------------------------------------------
+    def _activity(self):
+        """Claim every explicit 待领取 button on the activity page, one at a time."""
+        self._check_pending("activity")
+        self._note("Daily extras · 活动页 (activity claim rewards)")
+        self._open_extra("activity")
         before = self._confirmed_extra(
-            self.reader.signin,
-            "开幕签到 page was not confirmed twice; stopped without claiming.",
+            self.reader.activity,
+            "活动页 was not confirmed twice; stopped without claiming.",
         )
-        if before.kind == "ready":
-            self._note("开幕签到 · claim the single 待领取 daily reward")
-            self._claim("signin", "开幕签到 daily reward", *before.point)
-            outcome = self._finish_signin(before)
-        else:
-            outcome = "already_done" if before.kind == "done" else "waiting"
-        self.report.sections["signin"] = outcome
+        claimed = 0
+        while before.kind == "ready":
+            point = before.ready_points[0]
+            self._note(f"活动页 · 待领取 #{claimed + 1} ({point[0]}, {point[1]})")
+            self._claim("activity", "活动页待领取", *point)
+            record_id = (self._active_claim or {}).get("record_id", "")
+            after = self._finish_activity(point, record_id)
+            claimed += 1
+            if after is None:
+                # The receipt was confirmed and dismissed.  Re-read the page
+                # before deciding whether another explicit 待领取 is present.
+                before = self._confirmed_extra(
+                    self.reader.activity,
+                    "活动页 was not confirmed twice after a receipt; "
+                    "stopped without another claim.",
+                )
+            else:
+                before = after
+        outcome = "claimed" if claimed else (
+            "already_done" if before.kind == "done" else "waiting")
+        self.report.sections["activity"] = outcome
         self._ensure_home()
 
-    def _finish_signin(self, before):
+    def _finish_activity(self, point, record_id):
+        """Settle one claim only on a receipt or two stable frames without its target."""
         deadline = self._clock() + max(self.timeout, 10.0)
-        receipt = False
+        previous = None
         while self._clock() < deadline:
             self._check()
             image = self._capture()
             if self.reader.scene(image) == "got":
-                if not receipt:
-                    self._verified("receipt_overlay", "已获得 shown after claiming 开幕签到")
-                    receipt = True
+                self._verified("receipt_overlay", "已获得 shown after claiming 活动页 reward")
+                self._note("活动页 · 待领取 → receipt")
                 self._dismiss_got()
-                continue
-            after = self.reader.signin(image)
-            if after is not None and after.kind in ("done", "waiting"):
-                self._verified("signin_state_changed", "the ready 开幕签到 card changed state")
-                self._note(f"开幕签到 · {before.kind} → {after.kind}")
-                return "claimed"
+                return None
+            after = self.reader.activity(image)
+            if after is not None and after.kind in ("ready", "done", "waiting"):
+                target_present = any(
+                    abs(x - point[0]) <= 24 and abs(y - point[1]) <= 24
+                    for x, y in after.ready_points
+                )
+                if not target_present:
+                    if after == previous:
+                        self._verified(
+                            "activity_state_changed",
+                            f"the clicked 待领取 at {point} became {after.kind} or disappeared",
+                        )
+                        self._note(f"活动页 · 待领取 → {after.kind}")
+                        return after
+                    previous = after
+                else:
+                    previous = None
+            else:
+                previous = None
             self._wait(self.poll)
-        if receipt:
-            # The receipt is stronger evidence than a small footer OCR read.
-            return "claimed"
         raise RewardsError(
-            "开幕签到 claim was not confirmed by a receipt or a changed card state; "
-            "check it manually before the next run.",
-            code="signin_unconfirmed",
+            f"活动页领取结果未确认：待核记录 {record_id} 保持待核；未重试、未再次点击，"
+            "请先人工核对。",
+            code="activity_unconfirmed",
         )
 
     # ---- 邮件 -------------------------------------------------------
@@ -276,123 +286,4 @@ class DailyExtrasRunner(DailyRewardsRunner):
             "邮件 claim-all was not confirmed by a receipt or a vanished claim control; "
             "no retry was made. Check the in-game mailbox before the next run.",
             code="mail_unconfirmed",
-        )
-
-    # ---- 十四日推演 -------------------------------------------------
-    def _forecast(self):
-        """Claim one explicit fourteen-day forecast reward, or record why not."""
-        self._check_pending("forecast")
-        self._note("Daily extras · 十四日推演 (fourteen-day forecast)")
-        self._open_extra("forecast")
-        before = self._confirmed_extra(
-            self.reader.forecast,
-            "十四日推演 page was not confirmed twice; stopped without claiming.",
-        )
-        if before.kind == "ready":
-            self._note("十四日推演 · " + (before.label or "待领取"))
-            record_id = self._claim_forecast(before)
-            outcome = self._finish_forecast(before, record_id)
-        else:
-            outcome = "already_done" if before.kind == "done" else "waiting"
-        self.report.sections["forecast"] = outcome
-        self._ensure_home()
-
-    def _withdraw_prepared(self, record_id):
-        """Withdraw our own prepared record after a pre-click failure.
-
-        ``False`` means the record could not be withdrawn (for example the
-        dispatch mark did persist); it then keeps blocking this group and the
-        caller reports the id for manual review.  Never archives manually.
-        """
-        try:
-            return bool(self.ledger.withdraw(record_id))
-        except (PendingChargeError, OSError):
-            return False
-
-    def _claim_forecast(self, before):
-        """Persist the pending record first, then send exactly one claim click."""
-        self._check()
-        kind = self._raise_if_blocked(self._claim_kind("forecast"))
-        # Re-read immediately before committing: the same single ready action
-        # must still be on screen.  A changed or ambiguous frame sends nothing.
-        current = self.reader.forecast(self._capture())
-        if (current is None or current.kind != "ready"
-                or current != before or current.point is None):
-            raise RewardsError(
-                "十四日推演页面在点击前已变化或不再明确；未点击，未登记待核记录。",
-                code="forecast_changed",
-            )
-        px, py = int(current.point[0]), int(current.point[1])
-        label = current.label or "待领取"
-        try:
-            record = self.ledger.begin(
-                kind, task="AutoDailyTask",
-                detail={"section": "forecast", "label": label, "point": [px, py]},
-                expected={"evidence": self.CLAIM_EVIDENCE.get("forecast", "")},
-                group=kind)
-        except (PendingChargeError, OSError) as exc:
-            snapshot = self.ledger.snapshot()
-            if snapshot.corrupt or snapshot.blocking_for(kind):
-                self._raise_if_blocked(kind)
-            raise RewardsError(
-                f"无法保存待核记录（{type(exc).__name__}）；未点击十四日推演。",
-                code="pending_store") from exc
-        record_id = record["id"]
-        self.pending = record_id
-        self._active_claim = {"section": "forecast", "label": label, "record_id": record_id}
-        why = ""
-        try:
-            marked = self.ledger.mark_dispatched(record_id)
-        except (PendingChargeError, OSError) as exc:
-            marked = False
-            why = f"（{type(exc).__name__}）"
-        if not marked:
-            if self._withdraw_prepared(record_id):
-                self._active_claim = None
-                raise RewardsError(
-                    f"待核记录 {record_id} 未能记录派发状态；已在点击前撤回，未点击十四日推演。",
-                    code="pending_store")
-            raise RewardsError(
-                f"待核记录 {record_id} 未能记录派发状态，也无法在点击前撤回{why}；"
-                "已保持阻断、未点击十四日推演，请人工核对。",
-                code="pending_store")
-        try:
-            self.session.click(px, py)
-        except Exception as exc:
-            self._uncertain(f"claim click raised {type(exc).__name__}")
-            if _is_stopped_error(exc, self.session):
-                raise RewardsError(STOPPED_MESSAGE, code="stopped") from exc
-            raise RewardsError(
-                f"十四日推演领取点击失败（{type(exc).__name__}）；待核记录 {record_id} "
-                "保持待核，不重试。",
-                code="send_error") from exc
-        return record_id
-
-    def _finish_forecast(self, before, record_id):
-        """Settle only on a receipt overlay or two stable frames showing it done."""
-        deadline = self._clock() + max(self.timeout, 10.0)
-        previous = None
-        while self._clock() < deadline:
-            self._check()
-            image = self._capture()
-            if self.reader.scene(image) == "got":
-                self._verified("receipt_overlay", "已获得 shown after claiming 十四日推演")
-                self._note(f"十四日推演 · {before.kind} → receipt")
-                self._dismiss_got()
-                return "claimed"
-            after = self.reader.forecast(image)
-            if after is not None and after.kind == "done":
-                if after == previous:
-                    self._verified("forecast_state_changed",
-                                   "the ready 十四日推演 action disappeared or became done")
-                    self._note(f"十四日推演 · {before.kind} → {after.kind}")
-                    return "claimed"
-                previous = after
-            else:
-                previous = None
-            self._wait(self.poll)
-        raise RewardsError(
-            f"十四日推演领取结果未确认：待核记录 {record_id} 保持待核；未重试、未再次点击，"
-            "请先人工核对该记录。",
-            code="forecast_unconfirmed",
         )

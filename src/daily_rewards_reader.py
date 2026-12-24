@@ -1,9 +1,8 @@
 """Vision for the daily reward pages (城中漫游 / 侦探行令 / 阶段计划).
 
-The page layout follows the 1280x720 normalized viewport used by the upstream
-ok-sp daily route.  ``assets/daily/ui.npz`` keeps only the public game-UI
-template patches needed to locate controls (todo/roam tabs, reward red dots,
-one-click buttons, Esc-menu entries); no upstream code is included.
+The page layout follows a 1280x720 normalized viewport.  ``assets/daily/ui.npz``
+keeps only the public game-UI template patches needed to locate controls
+(todo/roam tabs, reward red dots, one-click buttons, Esc-menu entries).
 
 Every helper is a pure reading of one frame.  The runner decides what to click
 and re-reads a fresh frame before sending any input.

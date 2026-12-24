@@ -16,6 +16,8 @@ import unicodedata
 import cv2
 import numpy as np
 
+from src.keybindings import key_for
+
 HOTEL = "希尔伯特旅馆"
 LAYER = "辉煌岁月层级"
 HOTEL_LEVELS = ("辉煌岁月层级", "窃语与秘辛层级", "摩登时代层级")
@@ -66,9 +68,31 @@ FINAL_FINE_PX = 70
 FINAL_SMALL_PX = 300
 FINAL_TARGET_Y_MIN = 100
 FINAL_TARGET_Y_MAX = 480
+# A fight room's hourglass carries the same floating battle badge as a door
+# (for example 精英战斗).  Unlike a door badge, it floats directly above the
+# glass, so the horizontal aim point is the screen centre.
+HOURGLASS_AIM_X = DOOR_SCREEN_CENTER_X
+HOURGLASS_ALIGN_PX = 40
+HOURGLASS_FINE_PX = 70
+HOURGLASS_SMALL_PX = 300
+# Door badges stay small, so the door recognizer caps labels at 130 px wide.
+# The hourglass badge is read from close range, where it grows on screen: on
+# the frame that shows the F prompt (template 60) it is 135x44 px near the top
+# of the search area.  The cap dropped it exactly when the walk was about to
+# bring up the prompt, so the hourglass recognizer allows the close-up size.
+HOURGLASS_LABEL_MAX_WIDTH = 260
+HOURGLASS_LABEL_MAX_HEIGHT = 80
+HOURGLASS_LABEL_Y_MIN = 40
 
 # Page layout on the 1920x1080 reference frame.
 HEADER = (100, 29, 297, 98)
+# The training-panel entry replaces the old city-menu route.  The title and
+# subtitle of the page share HEADER; the selected hotel page is confirmed by
+# its weekly-score line before the hotel card is opened.
+TRAINING_PANEL_TITLE = "待办事项"
+TRAINING_HOTEL_TAB_POINT = (962, 236)
+TRAINING_HOTEL_SUMMARY = (300, 320, 620, 390)
+TRAINING_HOTEL_CARD_POINT = (636, 527)
 HOTEL_LAYER_ENTRY = (1115, 947, 1350, 1011)
 LEVEL_ENTRY_BOX = (1023, 745, 1913, 1035)
 LEVEL_BACK_POINT = (1847, 65)
@@ -98,6 +122,36 @@ ROOM_START_HINT = (72, 287, 365, 328)
 # Keep the search area above the old 140px line so those doors are not missed.
 DOOR_SEARCH = (320, 40, 1880, 500)
 DOOR_SEARCH_NARROW = (350, 40, 1550, 500)
+# Far-away door labels shrink to about 20x12 pixels (template 61).  The OCR
+# detector skips them when the whole search area is downscaled at once, but
+# still reads them from a small crop.  Used only after both searches above
+# found no battle door, so a nearby door keeps its single-pass cost.
+DOOR_SEARCH_TILES = (
+    (320, 40, 820, 280),
+    (700, 40, 1200, 280),
+    (1080, 40, 1580, 280),
+    (1400, 40, 1880, 280),
+    (320, 280, 820, 500),
+    (700, 280, 1200, 500),
+    (1080, 280, 1580, 500),
+    (1400, 280, 1880, 500),
+)
+# The tiny distant label is an OCR coin flip: measured on template 61, moving
+# the camera by a single pixel drops the base tiled pass from 15/23 to 12/23
+# hits.  When the first pass over the tiles finds no battle door, scan the same
+# tiles through a crop shifted a few pixels down; that lifts the measured hit
+# rate to 22/23 without touching the thresholds of a nearby readable door.
+DOOR_SEARCH_TILE_RETRY_OFFSETS = ((0, 6),)
+# While the camera turns, the tiny distant badge is read with low confidence
+# (0.57-0.70 measured on the after-turn frames) and with one stray or wrong
+# character, e.g. 「战斗用」/「战汁」/「融斗困推」.  Tiled passes therefore read
+# below the default 0.80 acceptance and rely on the short noisy battle-label
+# filter below; nearby labels keep the strict threshold on the main passes.
+DOOR_LABEL_TILE_THRESHOLD = 0.5
+# Template 61's distant 「战斗」 label is 18x12 at 1920x1080; the old 20x10
+# floor would drop it even when a tiled OCR pass finds it.
+DOOR_LABEL_MIN_WIDTH = 12
+DOOR_LABEL_MIN_HEIGHT = 8
 MODAL_TITLE = (466, 262, 626, 326)
 FAILURE_TITLE = (815, 207, 1104, 279)
 SUMMARY_TITLE = (835, 29, 1078, 86)
@@ -118,6 +172,14 @@ CARD_CONFIRM_GOLD = (1650, 955, 1780, 1020)
 CARD_TOOLTIP_HINT = (760, 840, 1160, 920)
 CARD_TOOLTIP_BLANK_POINT = (300, 800)
 CARD_TOOLTIP_CLOSE_LABEL = "关闭卡牌词条提示"
+# The 「获得礼宾卡」 reward card screen is a full-screen display of the obtained
+# card: its banner sits in the summary-title band and the hint under the card
+# sits in the same band as the card tooltip hint.  There is no confirm button,
+# so the only safe way to leave it is a click on blank space.
+REWARD_CARD_TITLE = SUMMARY_TITLE
+REWARD_CARD_TITLE_TEXT = "获得礼宾卡"
+REWARD_CARD_HINT = CARD_TOOLTIP_HINT
+REWARD_CARD_CLOSE_LABEL = "关闭获得礼宾卡奖励卡"
 SETTLEMENT_TITLE = (835, 29, 1078, 86)
 SETTLEMENT_EXIT = (720, 940, 870, 1035)
 HOME_TRANSITION = (20, 900, 500, 1000)
@@ -212,12 +274,15 @@ class FrameView:
     # Backwards-friendly alias for callers that treated validity as internal.
     _valid = valid
 
-    def locate(self, box, *, scale: int | None = None) -> tuple[OcrWord, ...]:
+    def locate(
+        self, box, *, scale: int | None = None, threshold: float = .80,
+    ) -> tuple[OcrWord, ...]:
         if not self._valid():
             return ()
         l, t, r, b = (int(v) for v in box)
         scale = self.door_scale if scale is None else int(scale)
-        key = (l, t, r, b, scale)
+        threshold = float(threshold)
+        key = (l, t, r, b, scale, threshold)
         if key in self._cache:
             return self._cache[key]
         crop = self.frame[t:b, l:r, :3]
@@ -227,7 +292,9 @@ class FrameView:
         if scale > 1:
             crop = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
         try:
-            raw = self.task.ocr(frame=crop, threshold=.80, log=False, screenshot=False) or ()
+            raw = self.task.ocr(
+                frame=crop, threshold=threshold, log=False, screenshot=False,
+            ) or ()
         except Exception:
             raw = ()
         words: list[OcrWord] = []
@@ -561,6 +628,20 @@ def _door_key(text: str) -> str:
     )
 
 
+def _battle_door_key(key: str) -> bool:
+    """Whether a cleaned door label can name a battle door.
+
+    Distant badges are only ~18 px wide, so OCR sometimes appends a stray
+    glyph (「战斗用」) or misreads one of the two characters (「战汁」,
+    「融斗困推」) while the camera is turning.  Exact names from
+    ``_DOOR_NAMES`` always match; other short labels that still carry
+    「战」 or 「斗」 count as a noisy battle badge.
+    """
+    if key in _DOOR_NAMES:
+        return True
+    return 2 <= len(key) <= 4 and ("战" in key or "斗" in key)
+
+
 def _door_groups(
     view: FrameView,
 ) -> tuple[list[tuple[int, int]], list[tuple[int, int]], bool]:
@@ -568,13 +649,11 @@ def _door_groups(
     battle: list[tuple[int, int]] = []
     supply: list[tuple[int, int]] = []
     search_words: list = []
-    for box in (DOOR_SEARCH, DOOR_SEARCH_NARROW):
-        words = view.locate(box, scale=view.door_scale)
-        if not search_words:
-            search_words = list(words)
+
+    def collect(words) -> None:
         for word in words:
             key = _door_key(word.text)
-            if key in _DOOR_NAMES:
+            if _battle_door_key(key):
                 target_list = battle
             elif key in _SUPPLY_DOOR_NAMES or key.startswith("补给"):
                 # OCR often truncates 「补给商店」 to 「补给高」 or 「补给」
@@ -585,7 +664,8 @@ def _door_groups(
             else:
                 continue
             x, y = word.center
-            if not (20 <= word.width <= 130 and 10 <= word.height <= 60):
+            if not (DOOR_LABEL_MIN_WIDTH <= word.width <= 130
+                    and DOOR_LABEL_MIN_HEIGHT <= word.height <= 60):
                 continue
             if not (400 <= x <= 1780 and 60 <= word.y <= 440):
                 continue
@@ -594,8 +674,35 @@ def _door_groups(
                 for ux, uy in target_list
             ):
                 target_list.append((x, y))
+
+    for box in (DOOR_SEARCH, DOOR_SEARCH_NARROW):
+        words = view.locate(box, scale=view.door_scale)
+        if not search_words:
+            search_words = list(words)
+        collect(words)
         if battle:
             break
+    if not battle:
+        # Template 61: 在两个门的远景下整块搜索区读不到门牌，只有切成小块后
+        # OCR 才能认出约 18x12 的「战斗」。仅当整块扫描没有战斗门时逐块重试，
+        # 一旦找到就停，避免对已经可识别的画面增加开销。
+        for offset_x, offset_y in ((0, 0), *DOOR_SEARCH_TILE_RETRY_OFFSETS):
+            for box in DOOR_SEARCH_TILES:
+                shifted = (
+                    box[0] + offset_x, box[1] + offset_y,
+                    box[2] + offset_x, box[3] + offset_y,
+                )
+                words = view.locate(
+                    shifted, scale=view.door_scale,
+                    threshold=DOOR_LABEL_TILE_THRESHOLD,
+                )
+                if not search_words:
+                    search_words = list(words)
+                collect(words)
+                if battle:
+                    break
+            if battle:
+                break
     labeled = bool(battle)
     # The supply-shop NPC has an overhead icon that can resemble the battle
     # badge in a template match.  Once a shop sign is readable, do not let a
@@ -937,6 +1044,56 @@ def final_target_turn(
     return side, "对准最终房交互点", _proportional_turn(offset, gain)
 
 
+def hourglass_target(view: FrameView) -> tuple[int, int] | None:
+    """Return the floating battle badge above the room's hourglass, if seen.
+
+    A fight room shows 「与目标交互后开启战斗」 and no next-room prompt while
+    the hourglass is still active.  The hourglass carries the common floating
+    battle label (for example 精英战斗) directly above the glass.
+
+    The door recognizer caps floating labels at 130 px wide because door
+    badges stay small.  The hourglass badge is read from close range and
+    grows: template 60 (F prompt visible) shows 「精英战斗」 at 135x44 px.
+    That cap dropped the badge just before the interaction range, so the walk
+    alternated between blind sweeps and short steps and never reached the
+    prompt.  Read the same label names here with limits that cover the
+    close-up size and pick the one nearest the screen centre line.
+    """
+    candidates: list[tuple[int, int]] = []
+    for word in view.locate(DOOR_SEARCH, scale=view.door_scale):
+        if not _battle_door_key(_door_key(word.text)):
+            continue
+        x, y = word.center
+        if not (20 <= word.width <= HOURGLASS_LABEL_MAX_WIDTH
+                and 10 <= word.height <= HOURGLASS_LABEL_MAX_HEIGHT):
+            continue
+        if not (400 <= x <= 1780
+                and HOURGLASS_LABEL_Y_MIN <= word.y <= 440):
+            continue
+        candidates.append((x, y))
+    if not candidates:
+        return None
+    return min(
+        candidates,
+        key=lambda point: (abs(point[0] - HOURGLASS_AIM_X), point[1]),
+    )
+
+
+def hourglass_turn(
+    x: int, gain: float | None = None,
+) -> tuple[str, str, int | None]:
+    """Steer onto the hourglass badge, which floats above the glass."""
+    offset = x - HOURGLASS_AIM_X
+    if abs(offset) <= HOURGLASS_ALIGN_PX:
+        return "w", "靠近沙漏", None
+    side = "left" if offset < 0 else "right"
+    if abs(offset) <= HOURGLASS_SMALL_PX:
+        if abs(offset) <= HOURGLASS_FINE_PX:
+            return side + "_fine", "转向对准沙漏", _proportional_turn(offset, gain)
+        return side + "_small", "转向对准沙漏", _proportional_turn(offset, gain)
+    return side, "转向对准沙漏", _proportional_turn(offset, gain)
+
+
 def entry_action(
     view: FrameView, hit=None, *, level: str = "",
 ) -> HotelAction | None:
@@ -945,6 +1102,21 @@ def entry_action(
     if not view._valid():
         return None
     header = view.text(HEADER, scale=view.text_scale)
+    if TRAINING_PANEL_TITLE in header:
+        # F2 opens the book of tasks with its last selected category.  Switch
+        # to the Hilbert Hotel category; the subtitle follows the selected tab.
+        if HOTEL not in header:
+            return HotelAction(
+                "click", "选择希尔伯特旅馆页签", TRAINING_HOTEL_TAB_POINT,
+            )
+        # Only the hotel category shows the weekly-score card.  Wait for OCR to
+        # confirm it instead of clicking the card slot during the tab animation.
+        summary = view.text(TRAINING_HOTEL_SUMMARY, scale=view.text_scale)
+        if "每周积分" not in summary:
+            return None
+        return HotelAction(
+            "click", "打开希尔伯特旅馆", TRAINING_HOTEL_CARD_POINT,
+        )
     if HOTEL in header:
         if registration_level(view) is not None:
             return None  # registration_action handles this page
@@ -982,32 +1154,15 @@ def entry_action(
             "stop", "看到开战交互但未确认房号与进度，已停止（不发送猜测输入）。",
         )
 
-    if view.text(EVENT_TITLE, scale=view.text_scale) == "城中大事":
-        if (view.text(EVENT_HOTEL, scale=view.text_scale) == HOTEL
-                and view.text(EVENT_GO, scale=view.text_scale) == "前往"
-                and _bright(frame, EVENT_GO_BRIGHT)):
-            return HotelAction("click", "前往希尔伯特旅馆", (1650, 989))
-        l, t, r, b = EVENT_LIST
-        matches = [
-            word for word in view.locate(EVENT_LIST, scale=view.door_scale)
-            if word.text == HOTEL and 90 <= word.center[0] <= 285
-            and 160 <= word.center[1] <= 960
-        ]
-        if len(matches) == 1:
-            return HotelAction("click", "选择希尔伯特旅馆", matches[0].center)
-        return None
-
-    events = view.text(MENU_EVENTS, scale=view.text_scale)
-    roam = view.text(MENU_ROAM, scale=view.text_scale)
-    if events == "城中大事" and roam == "城中动向":
-        return HotelAction("click", "打开城中大事", (449, 482))
     if hit is not None and (
             hit("menu_anchor", 250, 255, 475, 355, threshold=.84)
             or (hit("hud_h", 310, 25, 365, 88, threshold=.84)
                 and (hit("hud_tab", 1780, 1008, 1895, 1069, threshold=.84)
                      or hit("hud_j", 38, 134, 108, 220, threshold=.81)))
     ):
-        return HotelAction("press", "打开主菜单", key="esc")
+        return HotelAction(
+            "press", "打开待办事项", key=key_for("training_panel"),
+        )
     return None
 
 
@@ -1125,6 +1280,23 @@ def reward_popup_action(view: FrameView) -> HotelAction | None:
     if "点击空白" not in hint or "关闭" not in hint:
         return None
     return HotelAction("click", "关闭已获得奖励弹窗", REWARD_BLANK_POINT)
+
+
+def reward_card_action(view: FrameView) -> HotelAction | None:
+    """Close the 「获得礼宾卡」 reward card screen by clicking a blank area.
+
+    Unlike the card selection pages, this screen has no confirm key: it is a
+    full-screen display of the obtained card with the 「点击空白处关闭」 hint
+    below it.  The generic reward popup matcher cannot see it because its
+    banner and hint sit in different bands, so it is matched separately.
+    """
+    title = view.text(REWARD_CARD_TITLE, scale=view.text_scale)
+    if REWARD_CARD_TITLE_TEXT not in title:
+        return None
+    hint = view.text(REWARD_CARD_HINT, scale=view.text_scale)
+    if "点击空白" not in hint or "关闭" not in hint:
+        return None
+    return HotelAction("click", REWARD_CARD_CLOSE_LABEL, REWARD_BLANK_POINT)
 
 
 SETTLEMENT_REWARD_PRESS = "结算点：按F领取住宿激励"

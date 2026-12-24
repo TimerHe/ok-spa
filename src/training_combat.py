@@ -23,6 +23,8 @@ from src.battle_vision import find_dodge_prompt
 _HUD_CLOCK = (870, 140, 999, 214, .74)
 _HUD_OBJECTIVE = (54, 235, 275, 308)
 _HUD_E_KEY = (1740, 870, 1855, 928, .71)
+# 重案回顾目标的「击败」前缀模板（整行更长，旧整行模板不再命中）。
+_WEEKLY_OBJECTIVE_SCORE = .82
 
 # A movement prompt can recur while it remains on screen.  These intervals
 # avoid flooding the game but deliberately do not consume the prompt forever.
@@ -93,7 +95,7 @@ def _center_parry(hit):
     )
 
 
-def combat_state(frame, hit, *, dodge_finder=find_dodge_prompt):
+def combat_state(frame, hit, *, dodge_finder=find_dodge_prompt, weekly=False):
     """Classify one training frame, returning ``None`` when combat is unproven.
 
     ``hit`` is the repo's ``activity_nav.make_hit`` contract.  A frame is only
@@ -101,6 +103,11 @@ def combat_state(frame, hit, *, dodge_finder=find_dodge_prompt):
     caller.  The generic, legacy combat-HUD template is explicitly *not* used
     to authorise training input: the timed training HUD is the current,
     calibrated evidence for these dungeons.
+
+    Weekly boss battles (重案回顾) keep the same clock, E key and context
+    legends but their objective line is longer.  ``weekly`` adds the shorter
+    「击败」 prefix template captured from that HUD; it is only consulted when
+    the caller is already in a weekly flow, never as generic combat evidence.
     """
     if (frame is None or getattr(frame, "shape", None) is None
             or len(frame.shape) != 3 or frame.shape[:2] != (1080, 1920)
@@ -114,7 +121,11 @@ def combat_state(frame, hit, *, dodge_finder=find_dodge_prompt):
         objective_light = hit(
             "combat_objective_light", *_HUD_OBJECTIVE[:4], .78
         )
-        if objective is None and objective_light is None:
+        weekly_objective = (
+            hit("combat_objective_weekly", *_HUD_OBJECTIVE[:4], _WEEKLY_OBJECTIVE_SCORE)
+            if weekly else None
+        )
+        if objective is None and objective_light is None and weekly_objective is None:
             return None
         e_key = hit("combat_e_key", *_HUD_E_KEY)
         if e_key is None:
@@ -316,10 +327,14 @@ class AttackHold:
 
     def __init__(self, press, release, *, clock=time.monotonic,
                  hold_seconds=_ATTACK_HOLD_SECONDS,
-                 timer_factory=threading.Timer):
+                 timer_factory=threading.Timer, is_current=None):
         self._press = press
         self._release_callback = release
         self._clock = clock
+        # Optional read-only check supplied by a backend that can tell whether
+        # a hold still reaches the game on the route where it was sent.  Legacy
+        # callbacks and backends without this capability keep the old contract.
+        self._is_current = is_current
         self.hold_seconds = float(hold_seconds)
         self._timer_factory = timer_factory
         self._lock = threading.RLock()
@@ -359,14 +374,35 @@ class AttackHold:
         """Start or renew the hold for a freshly confirmed combat frame."""
         with self._lock:
             now = float(self._clock() if now is None else now)
+            if self._holding and not self._hold_is_current():
+                self._release_locked()
+                if self._holding:
+                    # The backend kept ownership because its release failed.
+                    # Do not overwrite that hold with a second press; the next
+                    # fresh frame (or the final release) retries the lift.
+                    return False
             if not self._holding:
                 # The callback must not set _holding itself: only after the
                 # task accepts the press do we take ownership of a release.
-                self._press()
+                accepted = self._press()
+                if accepted is False:
+                    return False
                 self._holding = True
             self._cancel_locked()
             self._deadline = now + self.hold_seconds
             self._arm_locked(self._deadline)
+            return True
+
+    def _hold_is_current(self):
+        if self._is_current is None:
+            return True
+        try:
+            return bool(self._is_current())
+        except Exception:
+            # An unreadable route cannot attest a valid hold.  Releasing through
+            # the idempotent callback and pressing again is safer than keeping a
+            # hold that the game may have dropped.
+            return False
 
     def _expire(self, token):
         with self._lock:
@@ -384,16 +420,20 @@ class AttackHold:
     def _release_locked(self):
         self._cancel_locked()
         if not self._holding:
-            return
-        # Clear ownership before calling into third-party input so a failing
-        # release cannot cause this class to keep retrying a held button.
-        self._holding = False
+            return True
         try:
-            self._release_callback()
+            released = self._release_callback()
         except Exception:
-            pass
+            released = False
+        if released is False:
+            # The backend still owns the button (or could not be verified as
+            # released).  Keep the lease so a later frame/finalizer retries;
+            # clearing it here would orphan a held real/message button.
+            return False
+        self._holding = False
+        return True
 
     def release(self):
         """Cancel the deadline and release the button if this lease owns it."""
         with self._lock:
-            self._release_locked()
+            return self._release_locked()

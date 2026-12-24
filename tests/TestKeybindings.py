@@ -28,7 +28,7 @@ class TestKeybindings(unittest.TestCase):
     def test_defaults_match_the_original_hard_coded_keys(self):
         from src import keybindings
         expected = {
-            "interact": "f", "training_panel": "f2", "back": "esc",
+            "interact": "f", "training_panel": "f2", "activity": "f1", "back": "esc",
             "walk": "w", "dodge": "shift", "ultimate": "q",
             "skill": "e", "advance_story": "Space",
         }

@@ -3,7 +3,8 @@ from unittest.mock import Mock, patch
 
 from ok.core.translation import get_translations
 from ok.task.exceptions import TaskDisabledException
-from src.estate import ESTATE, INCOME, EstateAction, EstateReading, EstateRun, EstateView
+from src.estate import (ASSIST, CITY, ESTATE, HOME, INCOME, MENU, ONE_KEY, REPORT,
+                        EstateAction, EstateReading, EstateRun, EstateView)
 from src import keybindings
 from src.input_timing import KEY_HOLD_SECONDS
 from src.tasks.AutoEstateTask import AutoEstateTask
@@ -261,6 +262,133 @@ class TestAutoEstateTask(unittest.TestCase):
         self.assertTrue(task._execute(EstateAction("click", INCOME, (370, 116), ESTATE), run))
         self.assertFalse(hasattr(task, "_guard"))
         task.click_relative.assert_called_once()
+
+    def test_execute_rechecks_the_assist_prompt_on_a_fresh_frame(self):
+        claimed = EstateView(ESTATE, amount=(0, 0), rate=(1, 0), balance=(123, 40), cooldown=298)
+        task = self.make_task()
+        run = EstateRun(0, step_timeout=10)
+        task._observe = lambda: reading(claimed, {ASSIST: (1843, 170)})
+        action = EstateAction("click", ASSIST, (1841, 169), ESTATE)
+        self.assertTrue(task._execute(action, run))
+        task.click_relative.assert_called_once_with(1843 / 1920, 170 / 1080, after_sleep=0.35)
+
+        task = self.make_task()
+        run = EstateRun(0, step_timeout=10)
+        task._observe = lambda: reading(claimed)
+        self.assertFalse(task._execute(EstateAction("click", ASSIST, (1841, 169), ESTATE), run))
+        self.assertEqual(run.outcome, "confirmation_failed")
+        task.click_relative.assert_not_called()
+
+    def test_execute_rechecks_one_key_on_a_fresh_report_frame(self):
+        task = self.make_task()
+        run = EstateRun(0, step_timeout=10)
+        task._observe = lambda: reading(EstateView(REPORT), {ONE_KEY: (1217, 990)})
+        action = EstateAction("click", ONE_KEY, (1219, 988), REPORT)
+        self.assertTrue(task._execute(action, run))
+        task.click_relative.assert_called_once_with(1217 / 1920, 990 / 1080, after_sleep=0.35)
+
+        task = self.make_task()
+        run = EstateRun(0, step_timeout=10)
+        task._observe = lambda: reading(EstateView(ESTATE))
+        self.assertFalse(task._execute(EstateAction("click", ONE_KEY, (1219, 988), REPORT), run))
+        self.assertEqual(run.outcome, "confirmation_failed")
+        task.click_relative.assert_not_called()
+
+    def test_retry_is_skipped_when_the_assist_page_changed_before_input(self):
+        task = self.make_task()
+        run = EstateRun(0, step_timeout=10)
+        run.assist_pending = ASSIST
+        run.expected = REPORT
+        task._observe = lambda: reading(EstateView(REPORT), {ONE_KEY: (1217, 990)})
+        action = EstateAction("click", ASSIST, (1841, 169), ESTATE)
+        self.assertTrue(task._execute(action, run))
+        task.click_relative.assert_not_called()
+        self.assertFalse(run.finished)
+        self.assertIsNone(run.outcome)
+        self.assertEqual(run.assist_pending, ASSIST)
+
+        task = self.make_task()
+        run = EstateRun(0, step_timeout=10)
+        run.assist_pending = ONE_KEY
+        run.expected = ESTATE
+        claimed = EstateView(ESTATE, amount=(0, 0), rate=(1, 0), balance=(123, 40), cooldown=298)
+        task._observe = lambda: reading(claimed)
+        action = EstateAction("click", ONE_KEY, (1219, 988), REPORT)
+        self.assertTrue(task._execute(action, run))
+        task.click_relative.assert_not_called()
+        self.assertFalse(run.finished)
+        self.assertIsNone(run.outcome)
+
+    def test_retry_is_skipped_when_the_target_vanishes_on_the_fresh_frame(self):
+        task = self.make_task()
+        run = EstateRun(0, step_timeout=10)
+        run.assist_pending = ASSIST
+        run.expected = REPORT
+        claimed = EstateView(ESTATE, amount=(0, 0), rate=(1, 0), balance=(123, 40), cooldown=298)
+        task._observe = lambda: reading(claimed)
+        action = EstateAction("click", ASSIST, (1841, 169), ESTATE)
+        self.assertTrue(task._execute(action, run))
+        task.click_relative.assert_not_called()
+        self.assertFalse(run.finished)
+        self.assertIsNone(run.outcome)
+
+    def test_retry_still_aborts_when_an_unexpected_page_appears(self):
+        task = self.make_task()
+        run = EstateRun(0, step_timeout=10)
+        run.assist_pending = ASSIST
+        run.expected = REPORT
+        task._observe = lambda: reading(EstateView(CITY), {"地产": (500, 580)})
+        action = EstateAction("click", ASSIST, (1841, 169), ESTATE)
+        self.assertFalse(task._execute(action, run))
+        task.click_relative.assert_not_called()
+        self.assertTrue(run.finished)
+        self.assertEqual(run.outcome, "confirmation_failed")
+
+    def test_full_run_opens_the_assist_report_and_clicks_one_key_once(self):
+        home = reading(EstateView(HOME))
+        menu = reading(EstateView(MENU), {"城中动向": (400, 587)})
+        city = reading(EstateView(CITY), {"地产": (500, 580)})
+        ready = reading(EstateView(ESTATE, amount=(33, 0), rate=(1, 0), balance=(90, 40),
+                                   available=True), {INCOME: (370, 116)})
+        claimed = EstateView(ESTATE, amount=(0, 0), rate=(1, 0), balance=(123, 40), cooldown=298)
+        receipt = reading(claimed, {ASSIST: (1841, 169)})
+        receipt_after = reading(claimed)
+        report = reading(EstateView(REPORT), {ONE_KEY: (1219, 988)})
+        frames = [home, home, home, menu, menu, menu, city, city, city,
+                  ready, ready, ready,
+                  receipt, receipt, receipt,
+                  report, report, report,
+                  receipt_after, receipt_after, receipt_after,
+                  city, city, city, menu, menu, menu, home, home]
+
+        class ScriptedReader:
+            last_geometry = None
+
+            def __init__(self, readings):
+                self.readings = list(readings)
+
+            def read(self, frame=None):
+                if not self.readings:
+                    raise AssertionError("the task read a frame after the scripted run")
+                return self.readings.pop(0)
+
+        task = self.make_task()
+        task.config["Read Only (No Claim)"] = False
+        scripted = ScriptedReader(frames)
+        with patch("src.tasks.AutoEstateTask.EstateReader", return_value=scripted), \
+                patch("src.tasks.AutoEstateTask.record_event") as record_event:
+            ok = task.run()
+        self.assertTrue(ok, task.info_set.call_args)
+        clicks = [(round(call.args[0] * 1920), round(call.args[1] * 1080))
+                  for call in task.click_relative.call_args_list]
+        self.assertEqual(clicks, [(400, 587), (500, 580), (370, 116), (1841, 169), (1219, 988)])
+        self.assertEqual(task.send_key.call_count, 4)
+        self.assertEqual(scripted.readings, [])
+        record_event.assert_any_call("AutoEstateTask", "outcome_verified")
+        report_text = task.info_set.call_args.args[1]
+        self.assertIn("assist reward was claimable", report_text)
+        self.assertIn("Clicked '一键协助'", report_text)
+        self.assertTrue(report_text.endswith("Returned to the main screen."))
 
 
 if __name__ == "__main__":

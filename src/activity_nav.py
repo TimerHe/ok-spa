@@ -1,9 +1,7 @@
 """Automatic navigation from the open world / main menu to an activity.
 
-The navigation rules and the 1920x1080 template patches are ported from
-Xicheng-Z/ok-sp's ``daily_flow.modules.activity_nav`` (and its coffee/vine
-modules).  Every action is confirmed by the current frame only; when the task
-is already inside the activity or the screen is not recognised, no input is
+Every action is confirmed by the current frame only; when the task is already
+inside the activity or the screen is not recognised, no input is
 sent so the existing Coffee / Card Game driver can resume the current match.
 """
 

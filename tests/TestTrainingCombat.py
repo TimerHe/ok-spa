@@ -42,13 +42,13 @@ class FakeTimer:
 
 
 def blank_combat_frame(*, e_lit=False, q_lit=False, dx=0, q_ring=True, q_key=True,
-                       q_alt=False):
+                       q_alt=False, weekly_objective=False):
     """Compose the known HUD patches on a blank 16:9 frame."""
     frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
     templates = load_templates()
     patches = {
         "combat_clock": (900, 163),
-        "combat_objective": (78, 254),
+        ("combat_objective_weekly" if weekly_objective else "combat_objective"): (78, 254),
         "combat_e_key": (1758 + dx, 887),
         "combat_shift": (1774 + dx, 623),
     }
@@ -106,6 +106,19 @@ class TestCombatVision(unittest.TestCase):
         template = load_templates()["combat_e_lit"]
         incomplete[845:845 + template.shape[0], 1784:1784 + template.shape[1]] = template
         self.assertIsNone(combat_state(incomplete, make_hit(incomplete)))
+
+    def test_weekly_objective_only_counts_in_weekly_combat(self):
+        frame = blank_combat_frame(weekly_objective=True, e_lit=True)
+        # 周本目标整行不同：普通流程不能拿前缀模板放行。
+        self.assertIsNone(combat_state(frame, make_hit(frame)))
+        self.assertEqual(
+            combat_state(frame, make_hit(frame), weekly=True),
+            CombatState(skill_ready=True),
+        )
+        # 周本流程里仍需完整的限时 HUD，不能只凭目标文字。
+        incomplete = blank_combat_frame(weekly_objective=True, e_lit=True)
+        incomplete[163:163 + load_templates()["combat_clock"].shape[0], 900:900 + load_templates()["combat_clock"].shape[1]] = 0
+        self.assertIsNone(combat_state(incomplete, make_hit(incomplete), weekly=True))
 
     def test_both_observed_skill_layouts_need_full_evidence(self):
         for dx in (0, 60):
@@ -266,8 +279,114 @@ class TestAttackHold(unittest.TestCase):
         hold.release()
         self.assertEqual(len(released), 2)
 
+    def test_lost_route_releases_and_represses_on_the_same_fresh_frame(self):
+        clock = FakeClock()
+        timers = []
+        calls = []
+        current = {"ok": True}
+
+        def timer_factory(delay, callback):
+            timer = FakeTimer(delay, callback)
+            timers.append(timer)
+            return timer
+
+        hold = AttackHold(
+            lambda: calls.append("down"), lambda: calls.append("up"),
+            clock=clock, hold_seconds=.24, timer_factory=timer_factory,
+            is_current=lambda: current["ok"],
+        )
+        self.assertTrue(hold.keep_alive())
+        self.assertEqual(calls, ["down"])
+        # The game switched foreground route between two fresh HUD frames.
+        current["ok"] = False
+        self.assertTrue(hold.keep_alive())
+        self.assertEqual(calls, ["down", "up", "down"])
+        self.assertTrue(hold.holding)
+        self.assertTrue(timers[0].cancelled)
+        self.assertFalse(timers[1].cancelled)
+        hold.release()
+        self.assertEqual(calls, ["down", "up", "down", "up"])
+
+    def test_failed_press_does_not_take_ownership_or_arm_a_deadline(self):
+        clock = FakeClock()
+        timers, calls = [], []
+
+        def timer_factory(delay, callback):
+            timer = FakeTimer(delay, callback)
+            timers.append(timer)
+            return timer
+
+        hold = AttackHold(
+            lambda: calls.append("down") or False,
+            lambda: calls.append("up"),
+            clock=clock, hold_seconds=.24,
+            timer_factory=timer_factory,
+        )
+        self.assertFalse(hold.keep_alive())
+        self.assertFalse(hold.holding)
+        self.assertEqual(calls, ["down"])
+        self.assertEqual(timers, [])
+        self.assertTrue(hold.release())
+        self.assertEqual(calls, ["down"])
+
+    def test_failed_release_keeps_the_lease_for_a_later_retry(self):
+        clock = FakeClock()
+        timers, calls = [], []
+        release_ok = {"ok": False}
+
+        def release():
+            calls.append("up")
+            return release_ok["ok"]
+
+        hold = AttackHold(
+            lambda: calls.append("down"),
+            release,
+            clock=clock, hold_seconds=.24,
+            timer_factory=lambda delay, callback: FakeTimer(delay, callback),
+            is_current=lambda: False,
+        )
+        self.assertTrue(hold.keep_alive())
+        # Route loss must first lift the old hold.  If the backend refuses the
+        # lift, don't issue a second down over the still-owned button.
+        self.assertFalse(hold.keep_alive())
+        self.assertEqual(calls, ["down", "up"])
+        self.assertTrue(hold.holding)
+        release_ok["ok"] = True
+        self.assertTrue(hold.keep_alive())
+        self.assertEqual(calls, ["down", "up", "up", "down"])
+        self.assertTrue(hold.holding)
+
 
 class TestTrainingOwnsCombatInput(unittest.TestCase):
+    def _flow(self):
+        flow = object.__new__(TrainingFlow)
+        flow._holding = False
+        flow.task = SimpleNamespace(
+            executor=SimpleNamespace(interaction=object()),
+            mouse_down=lambda **_: None,
+            mouse_up=lambda **_: None,
+        )
+        return flow
+
+    def test_wrapped_press_without_backend_ownership_does_not_take_the_hold(self):
+        flow = self._flow()
+        with patch("src.training_flow.supports_mouse_hold_state", return_value=True), \
+                patch("src.training_flow.mouse_hold_state", return_value=None):
+            self.assertFalse(flow._mouse_down())
+        self.assertFalse(flow._holding)
+
+    def test_wrapped_release_keeps_the_hold_until_backend_ownership_is_gone(self):
+        flow = self._flow()
+        flow._holding = True
+        with patch("src.training_flow.supports_mouse_hold_state", return_value=True), \
+                patch("src.training_flow.mouse_hold_state", return_value=object()):
+            self.assertFalse(flow._mouse_up())
+        self.assertTrue(flow._holding)
+        with patch("src.training_flow.supports_mouse_hold_state", return_value=True), \
+                patch("src.training_flow.mouse_hold_state", return_value=None):
+            self.assertTrue(flow._mouse_up())
+        self.assertFalse(flow._holding)
+
     def test_exclusive_training_suspends_trigger_and_blocks_other_combat_tasks(self):
         coordinator = CombatInputCoordinator()
 
@@ -340,7 +459,8 @@ class TestTrainingFightIntegration(unittest.TestCase):
             call_index["recognize"] += 1
             return Scene("reward_walk") if idx >= len(states) else Scene("battle")
 
-        def combat_state_for(_frame, _hit):
+        def combat_state_for(_frame, _hit, **kwargs):
+            self.assertFalse(kwargs.get("weekly", False))
             return states[call_index["recognize"] - 1]
 
         flow = object.__new__(TrainingFlow)

@@ -6,8 +6,8 @@ explicit experimental background backend each deliver those deltas through a
 different transport, so the transport selection lives here instead of being
 copied into every feature that needs to look around.
 
-``CursorSyncBackground`` 的窗口消息不能转动镜头：Els 的结论和本项目实测都
-表明游戏在后台会忽略镜头/移动消息，且镜头只认真实鼠标的相对位移。因此它
+``CursorSyncBackground`` 的窗口消息不能转动镜头：本项目实测表明游戏在后台
+会忽略镜头/移动消息，且镜头只认真实鼠标的相对位移。因此它
 在转向时先把游戏窗口切回真实前台，用 ``mouse_event`` 发相对位移，再把临时
 借用的光标还给用户；其它菜单点击与战斗按键仍留在后台后端。
 """
@@ -101,7 +101,7 @@ def turn_view(task, session, guard, direction, feature="历练", step: int | Non
         interaction.move(x + dx, y)
         return
     if uses_foreground_navigation(task):
-        # 仿 Els：镜头与移动消息在后台会被忽略；先把游戏切回真实前台。
+        # 镜头与移动消息在后台会被忽略；先把游戏切回真实前台。
         ensure_navigation_foreground(task, f"未能将游戏切回前台，未调整{feature}视角")
         guard()
         _turn_with_real_mouse(task, guard, step, feature, reposition=True)

@@ -363,7 +363,7 @@ class DailyTrainingOptions(QWidget):
                 self.category_combo.setCurrentIndex(category_index)
 
             follow = category == training_options.FOLLOW_GOAL
-            supported = category in training_options.SUPPORTED_CATEGORIES
+            supported = category in training_options.PICKER_CATEGORIES
             if follow:
                 dungeons = (training_options.GOAL_CHOOSE, *training_options.GOAL_MATERIALS)
                 field_key = training_options.FOLLOW_GOAL
@@ -462,7 +462,7 @@ class DailyTrainingOptions(QWidget):
 
     def _on_dungeon_changed(self, _index: int) -> None:
         category = self.category_combo.currentText()
-        if category in training_options.SUPPORTED_CATEGORIES:
+        if category in training_options.PICKER_CATEGORIES:
             self._commit(category, str(self.dungeon_combo.currentText()))
         elif category == training_options.FOLLOW_GOAL:
             self._commit(training_options.FOLLOW_GOAL, str(self.dungeon_combo.currentText()))

@@ -234,6 +234,10 @@ def _fake_with_signature(replacement):
 
 
 class TemplateMatchContractTests(unittest.TestCase):
+    def setUp(self):
+        # A previous test may have tripped the process-wide drift fallback.
+        template_vision._raw_delegate_unavailable = False
+
     def tearDown(self):
         template_vision._raw_delegate_unavailable = False
 

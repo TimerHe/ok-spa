@@ -76,12 +76,18 @@ _COMBAT_HUD_ANCHORS = {
 # distinctive, and leave room for the search margin.  Another real Boss
 # capture keeps the legend in its primary position while combat effects
 # repaint the lower part of the player strip, so only its fixed bright core can
-# be matched.  Entries here are alternative observations for the same named
-# anchor, not a second all-or-nothing layout.  Every required anchor must still
-# pass, using its strongest compatible observation.
+# be matched.  A live capture after a guard also shows a compact legend while
+# no resolve prompt is on screen: its top rows move down by 50 canvas pixels
+# and the resolve row disappears, while the bottom dodge row stays at y=731.
+# Matching only that bottom row keeps the legend anchor usable between prompts.
+# Entries here are alternative observations for the same named anchor, not a
+# second all-or-nothing layout.  Every required anchor must still pass, using
+# its strongest compatible observation.
 _COMBAT_HUD_FALLBACK_ANCHORS = {
     _PROFILE_16X9: (
         ("legend", _BATTLE_ASSETS / "hud_16x9_legend_2304x1296.png", 2161, 581, 0, 204, 120),
+        ("legend", _BATTLE_ASSETS / "hud_16x9_legend_2304x1296.png", 2088, 731, 150, 204, None),
+        ("legend", _BATTLE_ASSETS / "hud_16x9_legend_2304x1296.png", 2161, 731, 150, 204, 120),
         ("status", _BATTLE_ASSETS / "hud_16x9_status_2304x1296.png", 948, 1208, 44, 56, None),
     ),
 }

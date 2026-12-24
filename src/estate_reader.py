@@ -1,8 +1,7 @@
 """OCR reader for the City Estate ordinary-income panel (16:9, Simplified Chinese).
 
 All search rectangles and click points are expressed on a 1920x1080 reference
-client area. They are the public-UI calibration used by the upstream ok-sp
-project; they still need a first run on this repository's real game capture
+client area. They still need a first run on this repository's real game capture
 before the claim option is enabled. The reader never invents missing numbers.
 """
 import re
@@ -11,9 +10,8 @@ from unicodedata import normalize
 import cv2
 from ok import Box
 
-from src import dungeon_pause
-from src.estate import (CITY, EMPTY, ESTATE, HOME, INCOME, MENU, UNKNOWN,
-                        EstateReading, EstateView)
+from src.estate import (ASSIST, CITY, EMPTY, ESTATE, HOME, INCOME, MENU, ONE_KEY,
+                        REPORT, UNKNOWN, EstateReading, EstateView)
 from src.frame_geometry import (
     FrameGeometryError,
     REF_HEIGHT,
@@ -26,6 +24,14 @@ from src.frame_geometry import (
 INCOME_BUTTON = (317, 96, 428, 129)
 CITY_BUTTON = (318, 552, 507, 623)
 ESTATE_BUTTON = (414, 556, 631, 619)
+ASSIST_PROMPT_REGION = (1520, 140, 1810, 200)
+ASSIST_BUTTON_REGION = (1780, 125, 1900, 215)
+# Distance of the circular button centre from the prompt's left edge, in
+# prompt-box widths.  In the 58 reference frame the prompt spans 204 px and
+# the button centre is about 269 px to the right of its left edge.
+ASSIST_BUTTON_OFFSET = 1.32
+REPORT_TITLE_REGION = (780, 170, 1130, 300)
+ONE_KEY_REGION = (1080, 940, 1330, 1040)
 
 
 def client(frame):
@@ -69,6 +75,24 @@ def button_point(words, label, target):
     return _unique(points)
 
 
+def _canonical_label(text):
+    return "".join(text.replace(",", "").replace("，", "").split())
+
+
+def assist_prompt_button(words):
+    """Centre of the circular button to the right of the unique assist prompt."""
+    boxes = [box for box in words
+             if _canonical_label(box.name) == _canonical_label(ASSIST)]
+    box = _unique(boxes)
+    if box is None:
+        return None
+    point = (round(box.x + box.width * ASSIST_BUTTON_OFFSET), round(_center(box)[1]))
+    left, top, right, bottom = ASSIST_BUTTON_REGION
+    if not (left < point[0] < right and top < point[1] < bottom):
+        return None
+    return point
+
+
 def milestone_layout_unknown(words):
     """The milestone panel is mid-rearrange: neither its claim label nor its lower rows exist."""
     return not any(box.name == "可获得奖励" for box in words) and not any(box.y > 286 for box in words)
@@ -84,7 +108,6 @@ class EstateReader:
         self.task = task
         self.threshold = float(threshold)
         self.last_geometry = None
-        self.last_image = None
 
     def _scan(self, image, x, y, right, bottom, zoom=2, pad=False):
         part = image[y:bottom, x:right]
@@ -104,23 +127,22 @@ class EstateReader:
     def _names(words):
         return {box.name for box in words}
 
+    def _read_assist_report(self, image):
+        if "协助报告" not in self._names(self._scan(image, *REPORT_TITLE_REGION)):
+            return None
+        buttons = self._scan(image, *ONE_KEY_REGION, zoom=1.4)
+        return EstateReading(EstateView(REPORT),
+                             {ONE_KEY: button_point(buttons, ONE_KEY, ONE_KEY_REGION)})
+
     def read(self, frame=None):
         if frame is None:
             frame = self.task.next_frame()
         if frame is None:
-            self.last_image = None
             return EstateReading(EstateView(), reason="capture")
         image = client(frame)
         if image is None:
-            self.last_image = None
             return EstateReading(EstateView(), reason="aspect")
         self.last_geometry = geometry_of(image)
-        self.last_image = image
-        return self.read_image(image)
-
-    def read_image(self, image):
-        """Classify a 1920x1080 client image that was already captured."""
-        self.last_image = image
         try:
             return self._read_client(image)
         except (cv2.error, IndexError, ValueError) as error:
@@ -130,6 +152,9 @@ class EstateReader:
         panel = self._scan(image, 16, 32, 490, 251)
         title = self._names(box for box in panel if box.y < 86)
         if "城市地产" not in title:
+            report = self._read_assist_report(image)
+            if report is not None:
+                return report
             buttons = self._scan(image, 238, 385, 811, 660, 1.4)
             button_names = self._names(buttons)
             if "城中动向" in title:
@@ -145,10 +170,6 @@ class EstateReader:
             corner = self._scan(image, 1700, 0, 1915, 150)
             if "H" in self._names(hud) and self._names(corner) & {"Esc", "Alt"}:
                 return EstateReading(EstateView(HOME))
-            overlay = dungeon_pause.read_overlay(self.task, image, threshold=self.threshold)
-            if overlay is not None:
-                return EstateReading(
-                    EstateView(), {dungeon_pause.PAUSE_EXIT: overlay.point}, reason="pause")
             return EstateReading(EstateView(), reason="page_unrecognized")
 
         if "城中动向" in title:
@@ -209,7 +230,11 @@ class EstateReader:
         income_point = button_point(panel, INCOME, INCOME_BUTTON) if ready else None
         view = EstateView(ESTATE, tuple(amounts), tuple(rates), balance,
                           ready, cooldown, conflict)
-        return EstateReading(view, {INCOME: income_point})
+        buttons = {INCOME: income_point}
+        assist_point = assist_prompt_button(self._scan(image, *ASSIST_PROMPT_REGION))
+        if assist_point is not None:
+            buttons[ASSIST] = assist_point
+        return EstateReading(view, buttons)
 
     def _read_zero(self, image, x, right):
         """Single-zero fallback: one high-confidence '0' row, never an inferred zero."""

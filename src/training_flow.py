@@ -1,7 +1,5 @@
 """Automatic training selection and reward flow.
 
-The state machine and the 1920x1080 template coordinates are ported from
-Xicheng-Z/ok-sp's ``daily_flow.modules.training_*`` modules.
 Every action is gated by a freshly recognised frame: the selected category,
 dungeon title, price, difficulty row, reward radio and receipt page are all
 verified before the next click.  Unknown or conflicting screens stop input.
@@ -26,7 +24,12 @@ from src.camera_control import (
     turn_anchor_x as _turn_anchor_x,
     turn_view,
 )
-from src.combat_input import combat_input, send_lock_click
+from src.combat_input import (
+    combat_input,
+    mouse_hold_state,
+    send_lock_click,
+    supports_mouse_hold_state,
+)
 from src.compat.ok_script.navigation import (
     hold_navigation_key,
     uses_foreground_navigation,
@@ -42,9 +45,14 @@ from src.frame_geometry import (
 )
 from src.input_guard import is_background_interaction, is_foreground_interaction
 from src.held_inputs import register_pause_listener
-from src import dungeon_pause, keybindings
+from src import keybindings
 from src.task_control import task_stopped
-from src.training_combat import AttackHold, CombatPolicy, combat_state
+from src.training_combat import (
+    _WEEKLY_OBJECTIVE_SCORE,
+    AttackHold,
+    CombatPolicy,
+    combat_state,
+)
 from src.training_options import GOAL_MATERIALS
 from src.training_reader import TRAINING_DUNGEON_OPTIONS, TRAINING_GROUPS
 
@@ -401,13 +409,13 @@ def _weekly_attempts(task, frame):
 
 
 def _weekly_tab(task, frame):
-    """重案回顾页签（左侧 OCR 中心约 350,775）；文字或位置不符返回 None。"""
-    for word in _read(task, frame, (285, 735, 470, 812)):
+    """重案回顾页签：未选中(约 351,812)与选中(约 350,774)的 OCR 中心都接受。"""
+    for word in _read(task, frame, (285, 735, 470, 845)):
         if word.text != _WEEKLY_CATEGORY:
             continue
-        if (abs(word.x * 1920 - _WEEKLY_TAB_POINT[0]) <= 30
-                and abs(word.y * 1080 - _WEEKLY_TAB_POINT[1]) <= 30):
-            return _WEEKLY_TAB_POINT
+        x, y = word.x * 1920, word.y * 1080
+        if abs(x - _WEEKLY_TAB_POINT[0]) <= 30 and 755 <= y <= 840:
+            return round(x), round(y)
     return None
 
 
@@ -1028,9 +1036,12 @@ def recognize(frame, task, hit, in_run=False, target=EXERCISE):
         return unknown
 
     # 限时目标与 E 键提示必须同时可见；残留的倒计时模板不能单独证明仍在战斗。
-    if (hit("combat_clock", 870, 140, 999, 214, .74)
-            and (hit("combat_objective", 54, 235, 275, 308, .67)
-                 or hit("combat_objective_light", 54, 235, 275, 308, .78))
+    # 重案回顾的目标整行更长，只在该流程中额外接受其「击败」前缀模板。
+    objective = (hit("combat_objective", 54, 235, 275, 308, .67)
+                 or hit("combat_objective_light", 54, 235, 275, 308, .78)
+                 or (weekly and hit("combat_objective_weekly", 54, 235, 275, 308,
+                                    _WEEKLY_OBJECTIVE_SCORE)))
+    if (hit("combat_clock", 870, 140, 999, 214, .74) and objective
             and hit("combat_e_key", 1740, 870, 1855, 928, .71)):
         return Scene("battle")
     key = mark("interact", 896, 504, 986, 628, .81) or mark("reward_f", 896, 504, 986, 628, .85)
@@ -1189,42 +1200,41 @@ class TrainingFlow:
 
     def _mouse_down(self):
         if not self._holding:
-            self.task.mouse_down(key="left")
+            accepted = self.task.mouse_down(key="left")
+            if accepted is False:
+                return False
+            interaction = getattr(
+                getattr(self.task, "executor", None), "interaction", None
+            )
+            # BaseTask.mouse_down returns None even when the backend refused.
+            # For a backend with an ownership ledger, a missing entry proves
+            # the press did not happen.
+            if (supports_mouse_hold_state(interaction)
+                    and mouse_hold_state(interaction, "left") is None):
+                return False
             self._holding = True
+        return True
 
     def _mouse_up(self):
         if self._holding:
-            self._holding = False
-            try:
-                self.task.mouse_up(key="left")
-            except Exception:
-                pass
-
-    # ---- story-instance pause -------------------------------------------
-    def _is_world_frame(self, image):
-        """Template-level world HUD check used while leaving a story instance."""
-        try:
-            hit = make_hit(image)
-        except NavigationError:
-            return False
-        return navigation_scene(image, self.task, hit).page == "world"
-
-    def _leave_instance(self):
-        """Leave the pause overlay (or the in-instance HUD) that was just sampled."""
-        try:
-            dungeon_pause.leave(
-                self.task, self.last_frame,
-                capture=self._capture,
-                click=self._click,
-                press=lambda: self._press(keybindings.key_for("back")),
-                wait=self._sleep,
-                clock=self.clock,
-                world=self._is_world_frame,
-                guard=self.guard,
-                timeout=30.0,
+            interaction = getattr(
+                getattr(self.task, "executor", None), "interaction", None
             )
-        except dungeon_pause.PauseEscapeError as error:
-            raise RuntimeError(str(error)) from error
+            try:
+                released = self.task.mouse_up(key="left")
+            except Exception:
+                return False
+            still_owned = (
+                supports_mouse_hold_state(interaction)
+                and mouse_hold_state(interaction, "left") is not None
+            )
+            if released is False or still_owned:
+                # CursorSyncBackground keeps ownership after a failed lift.
+                # Retain our mirror too, so a later keep_alive/finalizer retries
+                # instead of forgetting a real or posted button.
+                return False
+            self._holding = False
+        return True
 
     # ---- recognition -----------------------------------------------------
     def sample(self, reward=False, in_run=False):
@@ -1244,10 +1254,6 @@ class TrainingFlow:
                 nav = navigation_scene(frame, self.task, hit)
                 if nav.page != "unknown":
                     view = nav
-                else:
-                    overlay = dungeon_pause.inspect(self.task, frame)
-                    if overlay is not None:
-                        view = Scene(overlay.kind, point=overlay.point)
         except NavigationError as exc:
             raise RuntimeError(str(exc)) from exc
         self.last_view = view
@@ -1387,7 +1393,7 @@ class TrainingFlow:
             panel_pages |= {"goal", "goal_tab"}
         view = self.wait(
             {"world", "menu", "roam", "travel", "gate_walk", "open_prompt",
-             "difficulty", "enter", "battle", "pause", "instance"} | panel_pages, 8,
+             "difficulty", "enter", "battle"} | panel_pages, 8,
             reason="未确认历练入口或下一页")
         for _ in range(8):
             if view.page == "world":
@@ -1397,14 +1403,6 @@ class TrainingFlow:
                 self._press(keybindings.key_for("training_panel"))
                 view = self.wait({"roam"} | panel_pages, 8,
                                  reason="按 F2 后未确认历练页签")
-            elif view.page in ("pause", "instance"):
-                # Esc was pressed inside a story instance (or the task started
-                # there): leave the instance, then continue from the world.
-                self._leave_instance()
-                view = self.wait(
-                    {"world", "menu", "roam", "travel", "gate_walk", "open_prompt",
-                     "difficulty", "enter", "battle"} | panel_pages, 12,
-                    reason="退出副本后未确认历练入口或世界界面")
             elif view.page == "menu":
                 self._press(keybindings.key_for("back"))
                 view = self.wait({"world"}, 3,
@@ -1633,7 +1631,7 @@ class TrainingFlow:
         key = keybindings.key_for("walk")
         seconds = walk_hold_seconds(state.walk_streak)
         if uses_foreground_navigation(self.task):
-            # 仿 Els：后台窗口消息无法让角色走动，按住移动键前先把游戏切回
+            # 后台窗口消息无法让角色走动，按住移动键前先把游戏切回
             # 真实前台，再用真实键盘按住；转视角同样由 turn_view 切回前台。
             self.guard()
             hold_navigation_key(
@@ -1754,12 +1752,22 @@ class TrainingFlow:
         """
         deadline = self.clock() + self.combat_timeout
         policy = CombatPolicy()
-        hold = AttackHold(self._mouse_down, self._mouse_up, clock=self.clock)
-        unregister_pause = register_pause_listener(self.task, hold.release)
         combat_guard = getattr(self, "combat_guard", None)
         interaction = getattr(
             getattr(self.task, "executor", None), "interaction", None
         )
+
+        def hold_still_current():
+            if not supports_mouse_hold_state(interaction):
+                return True
+            state = mouse_hold_state(interaction, "left")
+            return state is not None and bool(getattr(state, "current", False))
+
+        hold = AttackHold(
+            self._mouse_down, self._mouse_up, clock=self.clock,
+            is_current=hold_still_current,
+        )
+        unregister_pause = register_pause_listener(self.task, hold.release)
         last_action = None
         try:
             with combat_input.exclusive_input(self.task):
@@ -1809,7 +1817,8 @@ class TrainingFlow:
     def _combat_action(self, frame, hit, view, hold, policy, interaction):
         # Only the current timed training HUD may authorise input.  The generic
         # legacy combat HUD is not training evidence.
-        state = combat_state(frame, hit) if view.page == "battle" else None
+        state = (combat_state(frame, hit, weekly=self.weekly)
+                 if view.page == "battle" else None)
         action = policy.next_action(state, self.clock())
         if action == "attack":
             # This starts or renews the hold.  The lease expires by itself if

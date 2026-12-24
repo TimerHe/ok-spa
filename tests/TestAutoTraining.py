@@ -32,7 +32,7 @@ from src.training import TrainingReport, TrainingRunner, training_report_text
 from src.pending_charges import PendingChargeLedger
 from src import training_queue
 from src.training_options import (CHOOSE, FOLLOW_GOAL, GOAL_CHOOSE, GOAL_MATERIALS,
-                                  NOT_SELECTED, SUPPORTED_CATEGORIES,
+                                  NOT_SELECTED, PICKER_CATEGORIES, SUPPORTED_CATEGORIES,
                                   TRAINING_DUNGEON_CATEGORY, dungeons_in)
 from src.training_budget import TrainingBudget, TrainingBudgetError, TrainingCharge
 from src.training_flow import (Scene, TrainingExhausted, TrainingSkip,
@@ -458,6 +458,15 @@ class TestTrainingFlowRecognition(unittest.TestCase):
         present.remove("combat_objective")
         present.add("combat_objective_light")
         self.assertEqual(recognize(frame, task, hit, in_run=True).page, "battle")
+
+        # 重案回顾战斗的目标整行更长：周本流程接受「击败」前缀模板，普通流程不接受。
+        present.remove("combat_objective_light")
+        present.add("combat_objective_weekly")
+        self.assertEqual(recognize(frame, object(), hit, in_run=True).page, "unknown")
+        self.assertEqual(
+            recognize(frame, object(), hit, in_run=True, target="永恒与瞬息").page,
+            "battle",
+        )
 
     def test_flow_keeps_last_frame_and_recognizer_history_for_diagnostics(self):
         session = FakeSession(world())
@@ -2601,7 +2610,7 @@ class TestAutoTrainingIntegration(unittest.TestCase):
             ("Run Auto Training", True, "yes"),
             ("Training Mode", "Fixed Number of Runs", "one"),
             ("Training Claim Multiplier", "2x", "3x"),
-            (TRAINING_DUNGEON_CATEGORY, SUPPORTED_CATEGORIES[0], "永恒与瞬息"),
+            (TRAINING_DUNGEON_CATEGORY, SUPPORTED_CATEGORIES[0], "不存在的分类"),
             (SUPPORTED_CATEGORIES[0], dungeons_in(SUPPORTED_CATEGORIES[0])[0], "告别与焚毁"),
             ("Training Runs", 3, 0),
             ("Training Reserved Stamina", 30, 241),
@@ -2619,10 +2628,10 @@ class TestAutoTrainingIntegration(unittest.TestCase):
         self.assertEqual(task.validate_config("Training Mode", "Fixed Number of Runs"), None)
         self.assertEqual(task.validate_config(TRAINING_DUNGEON_CATEGORY, NOT_SELECTED), None)
         self.assertEqual(task.config_type[TRAINING_DUNGEON_CATEGORY]["options"],
-                         [NOT_SELECTED, *SUPPORTED_CATEGORIES, FOLLOW_GOAL])
+                         [NOT_SELECTED, *PICKER_CATEGORIES, FOLLOW_GOAL])
         self.assertEqual(task.config_type[TRAINING_DUNGEON_CATEGORY]["sub_configs"],
                          {FOLLOW_GOAL: [FOLLOW_GOAL],
-                          **{group: [group] for group in SUPPORTED_CATEGORIES}})
+                          **{group: [group] for group in PICKER_CATEGORIES}})
         self.assertEqual(task.config_type[FOLLOW_GOAL]["options"],
                          [GOAL_CHOOSE, *GOAL_MATERIALS])
         self.assertEqual(task.default_config[FOLLOW_GOAL], GOAL_CHOOSE)
@@ -2632,7 +2641,7 @@ class TestAutoTrainingIntegration(unittest.TestCase):
         self.assertEqual(task.config_type["重案回顾"]["options"],
                          [CHOOSE, "永恒与瞬息", "告别与焚毁"])
         self.assertNotIn("Training Dungeon", task.default_config)
-        for group in SUPPORTED_CATEGORIES:
+        for group in PICKER_CATEGORIES:
             self.assertEqual(task.config_type[group]["options"], [CHOOSE, *dungeons_in(group)])
             self.assertEqual(task.default_config[group], CHOOSE)
             self.assertEqual(task.validate_config(group, CHOOSE), None)
@@ -2643,6 +2652,8 @@ class TestAutoTrainingIntegration(unittest.TestCase):
         self.assertNotIn("Current Game Selection", TRAINING_DUNGEON_OPTIONS)
         self.assertNotIn("Current Game Selection",
                          task.config_type[TRAINING_DUNGEON_CATEGORY]["options"])
+        weekly_item = {"category": "重案回顾", "dungeon": "永恒与瞬息", "rounds": 1}
+        self.assertIsNone(task.validate_config(training_queue.TRAINING_QUEUE, [weekly_item]))
 
     def test_configured_training_dungeon_is_passed_to_the_runner(self):
         task = self.make_task()
@@ -2712,7 +2723,7 @@ class TestAutoTrainingTask(unittest.TestCase):
         task = AutoTrainingTask(Mock(), None)
         self.assertEqual(task.name, "Auto Training")
         self.assertEqual(set(task.default_config), {
-            TRAINING_DUNGEON_CATEGORY, FOLLOW_GOAL, *SUPPORTED_CATEGORIES,
+            TRAINING_DUNGEON_CATEGORY, FOLLOW_GOAL, *PICKER_CATEGORIES,
             "Training Mode", "Training Runs",
             "Training Claim Multiplier", "Training Reserved Stamina",
             "Training Combat Timeout (s)", training_queue.TRAINING_QUEUE_ENABLED,
@@ -2725,7 +2736,7 @@ class TestAutoTrainingTask(unittest.TestCase):
         self.assertIn("Auto", task.config_type["Training Claim Multiplier"]["options"])
         self.assertEqual(task.config_type[TRAINING_DUNGEON_CATEGORY]["sub_configs"],
                          {FOLLOW_GOAL: [FOLLOW_GOAL],
-                          **{group: [group] for group in SUPPORTED_CATEGORIES}})
+                          **{group: [group] for group in PICKER_CATEGORIES}})
         first_category = SUPPORTED_CATEGORIES[0]
         other_category = SUPPORTED_CATEGORIES[1]
         self.assertEqual(task.config_type[first_category]["options"],
@@ -2747,7 +2758,7 @@ class TestAutoTrainingTask(unittest.TestCase):
         self.assertNotIn("Run Auto Training", task.default_config)
         daily = AutoDailyTask(Mock(), None)
         daily._enabled = True  # executor enables a task before run()
-        for key in (TRAINING_DUNGEON_CATEGORY, *SUPPORTED_CATEGORIES):
+        for key in (TRAINING_DUNGEON_CATEGORY, *PICKER_CATEGORIES):
             self.assertTrue(daily.config_type[key]["hidden"])
             standalone_schema = {
                 field: value for field, value in task.config_type[key].items()
@@ -2851,10 +2862,11 @@ class TestTrainingGoalFollow(unittest.TestCase):
             self._w("更换培养目标", 1473, 832),
         ]
 
-    def test_picker_offers_follow_goal_and_the_three_material_categories(self):
+    def test_picker_offers_follow_goal_and_every_game_category(self):
         task = AutoTrainingTask(Mock(), None)
         info = task.config_type[TRAINING_DUNGEON_CATEGORY]
-        self.assertEqual(info["options"], [NOT_SELECTED, *SUPPORTED_CATEGORIES, FOLLOW_GOAL])
+        self.assertEqual(info["options"], [NOT_SELECTED, *PICKER_CATEGORIES, FOLLOW_GOAL])
+        self.assertIn("重案回顾", info["options"])
         self.assertEqual(info["sub_configs"][FOLLOW_GOAL], [FOLLOW_GOAL])
         self.assertEqual(task.config_type[FOLLOW_GOAL],
                          {"type": "drop_down", "options": [GOAL_CHOOSE, *GOAL_MATERIALS]})
@@ -2868,7 +2880,7 @@ class TestTrainingGoalFollow(unittest.TestCase):
         self.assertIsNotNone(task.validate_config(FOLLOW_GOAL, "不存在的材料"))
         self.assertIsNotNone(task.validate_config(FOLLOW_GOAL, CHOOSE))
         # The category tabs' own dungeon lists stay untouched.
-        for group in SUPPORTED_CATEGORIES:
+        for group in PICKER_CATEGORIES:
             self.assertEqual(task.config_type[group]["options"], [CHOOSE, *dungeons_in(group)])
 
     def test_selection_follows_the_goal_with_or_without_a_material(self):
@@ -3624,7 +3636,7 @@ class TestWeeklyTrainingRecognition(unittest.TestCase):
             return None
 
         def fake_read(task, frame, region):
-            if region == (285, 735, 470, 812):
+            if region == (285, 735, 470, 845):
                 return [self._word("重案回顾", 350, 775)]
             if region == (500, 290, 1100, 360):
                 return [self._word("永恒与瞬息", 613, 322), self._word("告别与焚毁", 898, 322)]
@@ -3641,6 +3653,18 @@ class TestWeeklyTrainingRecognition(unittest.TestCase):
         with patch("src.training_flow._read", side_effect=fake_read):
             self.assertEqual(_weekly_list_target(frame, object(), hit, "永恒与瞬息"),
                              ("prep", (350, 775)))
+
+        # 真实失败帧：面板停在「培养目标」页时，未选中的「重案回顾」页签在 y≈812
+        # （选中后才升到 y≈775）。旧读数窗口止于 812 把它整行切掉，面板永远判 unknown。
+        def unselected_read(task, frame, region):
+            if region == (285, 735, 470, 845):
+                return [self._word("重案回顾", 351, 812)]
+            return []
+
+        active["y"] = 313
+        with patch("src.training_flow._read", side_effect=unselected_read):
+            self.assertEqual(_weekly_list_target(frame, object(), hit, "永恒与瞬息"),
+                             ("prep", (351, 812)))
         self.assertIsNone(_weekly_list_target(
             frame, object(), lambda *args, **kwargs: None, "永恒与瞬息"))
 

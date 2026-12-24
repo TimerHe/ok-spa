@@ -54,8 +54,25 @@ RETRY_SECONDS = 2.5
 REGISTER_RETRY_SECONDS = 3.0
 REGISTER_TRANSITION_TIMEOUT_SECONDS = 25.0
 MAX_REGISTER_CLICKS = 3
+# Training-panel entry: F2 -> hotel tab -> hotel card -> interaction prompt.
+# Latches consume the transition frames so one physical input cannot be sent
+# again while the game is still animating; each stage has both a retry delay
+# for a visibly unchanged page and a hard upper bound for an unrecognised one.
+TRAINING_PANEL_RETRY_SECONDS = 1.5
+TRAINING_PANEL_TIMEOUT_SECONDS = 5.0
+MAX_TRAINING_PANEL_PRESSES = 3
+TRAINING_TAB_RETRY_SECONDS = 1.5
+TRAINING_TAB_TIMEOUT_SECONDS = 8.0
+MAX_TRAINING_TAB_CLICKS = 3
+TRAINING_CARD_RETRY_SECONDS = 2.0
+TRAINING_CARD_TIMEOUT_SECONDS = 30.0
+MAX_TRAINING_CARD_CLICKS = 3
+TRAINING_ENTER_RETRY_SECONDS = 1.5
+TRAINING_ENTER_TIMEOUT_SECONDS = 15.0
+MAX_TRAINING_ENTER_PRESSES = 3
 REWARD_COOLDOWN_SECONDS = 1.5
 MAX_REWARD_POPUPS = 3
+MAX_REWARD_CARD_CLICKS = 3
 MAX_BONUS_CLICKS = 3
 MAX_SETTLEMENT_PRESSES = 3
 MAX_EXIT_CLICKS = 3
@@ -149,6 +166,39 @@ def _same_action(left: HotelAction | None, right: HotelAction | None) -> bool:
             and abs(left.point[1] - right.point[1]) <= 20)
 
 
+def _debug_words(view) -> list:
+    """Temporary: OCR candidates around the far door for diagnosing misses."""
+    import cv2
+
+    if not isinstance(view, vision.FrameView) or not view.valid():
+        return []
+    frame = view.frame
+    out = []
+    for box in (vision.DOOR_SEARCH, *vision.DOOR_SEARCH_TILES):
+        l, t, r, b = (int(v) for v in box)
+        crop = frame[t:b, l:r, :3]
+        if crop.size == 0:
+            continue
+        crop = cv2.resize(crop, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        try:
+            raw = view.task.ocr(
+                frame=crop, threshold=.3, log=False, screenshot=False,
+            ) or ()
+        except Exception:
+            raw = ()
+        for word in raw:
+            name = str(getattr(word, "name", "")).strip()
+            if "战" not in name and "斗" not in name:
+                continue
+            out.append(
+                f"{name} s={float(getattr(word, 'score', 0)):.2f} "
+                f"x={l + float(word.x) / 2 + float(word.width) / 4:.0f} "
+                f"y={t + float(word.y) / 2 + float(word.height) / 4:.0f} "
+                f"w={float(word.width) / 2:.0f}x{float(word.height) / 2:.0f}"
+            )
+    return out
+
+
 class HotelEngine:
     def __init__(
         self,
@@ -198,6 +248,14 @@ class HotelEngine:
         self.register_sent = False
         self._register_clicked_at = None
         self._register_clicks = 0
+        self._training_panel_at = None
+        self._training_panel_presses = 0
+        self._training_tab_at = None
+        self._training_tab_clicks = 0
+        self._training_card_at = None
+        self._training_card_clicks = 0
+        self._training_enter_at = None
+        self._training_enter_presses = 0
         self.last_progress: tuple[int, int] | None = None
         self.rooms: list[tuple[int, int]] = []
         self.actions = 0
@@ -206,6 +264,7 @@ class HotelEngine:
         self._unknown = 0
         self._unstable = 0
         self._known_wait = False
+        self._debug_grab = False
         self._card_page = None
         self._card_select_at = None
         self._card_select_started_at = None
@@ -221,6 +280,8 @@ class HotelEngine:
         self._settlement_presses = 0
         self._reward_clicks = 0
         self._reward_clicked_at = None
+        self._reward_card_clicks = 0
+        self._reward_card_clicked_at = None
         self._exit_clicked_at = None
         self._exit_clicks = 0
         self._shop_exit_at = None
@@ -248,6 +309,7 @@ class HotelEngine:
         self._approach_backing = False
         self._approach_back_side = APPROACH_BACK_SIDES[0]
         self._approach_walk_blind = False
+        self._approach_realign = False
         self._supply_turned = False
         self._shop_scan_started_at = None
         self._shop_visited_room = None
@@ -256,8 +318,6 @@ class HotelEngine:
         self._shop_seen_at = None
         self._hourglass_room = None
         self._hourglass_since = None
-        self._hourglass_walk_attempts = 0
-        self._hourglass_turns_done = 0
         self._final_cleared_room = None
         self._final_stage = None
         self._prompt_missing_since = None
@@ -303,6 +363,23 @@ class HotelEngine:
             self._door_turn_sample = None
         if kind == "stop":
             return self._stop(action.label)
+        if action.label not in (
+            "打开待办事项",
+            "选择希尔伯特旅馆页签",
+            "打开希尔伯特旅馆",
+            "进入希尔伯特旅馆",
+        ):
+            # Another confirmed action means the entry stage has handed over
+            # to the lobby/registration flow; its latches must not leak into
+            # the rest of the run.
+            self._training_panel_at = None
+            self._training_panel_presses = 0
+            self._training_tab_at = None
+            self._training_tab_clicks = 0
+            self._training_card_at = None
+            self._training_card_clicks = 0
+            self._training_enter_at = None
+            self._training_enter_presses = 0
         if action.label != vision.RESHAPE_CONFIRM_LABEL:
             self._reshape_pressed_at = None
             self._reshape_presses = 0
@@ -334,8 +411,8 @@ class HotelEngine:
                 self.task, self.session, self.guard, action.key,
                 feature="旅馆", step=action.step,
             )
-            if action.label == "转向对准沙漏":
-                self._hourglass_turns_done += 1
+            if action.step is not None and not getattr(self, "_debug_grab", False):
+                self._debug_grab = True
         else:
             return self._stop("旅馆动作无法识别，已停止")
         now = self.clock()
@@ -357,6 +434,12 @@ class HotelEngine:
                 self._card_select_at = now
             elif action.label == "打开推荐搭档":
                 self._team_tab_at = now
+            elif action.label == "选择希尔伯特旅馆页签":
+                self._training_tab_at = now
+                self._training_tab_clicks += 1
+            elif action.label == "打开希尔伯特旅馆":
+                self._training_card_at = now
+                self._training_card_clicks += 1
             elif action.label.startswith("应用推荐搭档"):
                 self._team_apply_at = now
                 self._team_apply_clicks += 1
@@ -380,6 +463,9 @@ class HotelEngine:
             elif action.label == "关闭已获得奖励弹窗":
                 self._reward_clicks += 1
                 self._reward_clicked_at = now
+            elif action.label == vision.REWARD_CARD_CLOSE_LABEL:
+                self._reward_card_clicks += 1
+                self._reward_card_clicked_at = now
             elif action.label == vision.CARD_TOOLTIP_CLOSE_LABEL:
                 # The hint opened over the card controls and may have eaten
                 # the preceding F press.  Re-evaluate the card page from a
@@ -415,6 +501,12 @@ class HotelEngine:
                 self._shop_visited_room = self.last_progress
                 self._shop_visited_at = now
                 self._shop_scan_started_at = None
+            elif action.label == "打开待办事项":
+                self._training_panel_at = now
+                self._training_panel_presses += 1
+            elif action.label == "进入希尔伯特旅馆":
+                self._training_enter_at = now
+                self._training_enter_presses += 1
         self._pending_card_title = None
         # Searching for a door must not consume the action budget: rooms may
         # need more than a few full-width sweeps before a door label is seen.
@@ -472,6 +564,13 @@ class HotelEngine:
                 self.guard()
                 frame = session.screen()
                 view = self.reader(frame)
+                if hourglass and self._room_start(view):
+                    # The hourglass F prompt only stays while the character is
+                    # inside the interaction range.  Notice it on this frame,
+                    # before the popup/HUD OCR runs, so W is released before
+                    # momentum carries the character past the glass.
+                    self._walk_stop_frame = frame
+                    return ("start", None)
                 stop = special_stop(view)
                 if stop:
                     self._walk_stop_frame = frame
@@ -521,6 +620,17 @@ class HotelEngine:
                     # prompt.  Stop moving as soon as that prompt is back so
                     # the next action can pick a door without overshooting.
                     if room_prompt(view, room):
+                        return ("lost", None)
+                    # The hourglass badge can drift off the centre line while
+                    # walking.  Stop early and let the main loop steer again
+                    # instead of holding W past the hourglass for the whole
+                    # hold window.
+                    target = vision.hourglass_target(view)
+                    if (
+                        target is not None
+                        and abs(target[0] - vision.HOURGLASS_AIM_X)
+                        > vision.HOURGLASS_ALIGN_PX
+                    ):
                         return ("lost", None)
                 elif (
                     not final
@@ -572,7 +682,6 @@ class HotelEngine:
         self.actions += 1
         self._pending = None
         self._walk_stop_frame = None
-        self._hourglass_walk_attempts += 1
         self._info("旅馆阶段", "靠近沙漏")
         self._log("按住前进靠近沙漏并监听开战提示")
         outcome = self._hold_walk(HOURGLASS_WALK_SECONDS, hourglass=True)
@@ -581,8 +690,20 @@ class HotelEngine:
             if kind == "stop":
                 return self._stop(value, self._walk_stop_frame)
             if kind == "start":
-                self.session.sleep(ACTION_POLL_SECONDS)
-                return None
+                # _hold_walk already confirmed the same three-field F prompt
+                # the main loop checks.  Press F right away instead of waiting
+                # for a second stable main-loop frame: W has just been
+                # released and the extra OCR round-trip can carry the
+                # character out of interaction range.
+                final_room = (
+                    self.last_progress is not None
+                    and self.last_progress[0] == self.last_progress[1]
+                )
+                return self._execute(HotelAction(
+                    "battle",
+                    "开始旅馆首领战斗" if final_room else "开始旅馆简化战斗",
+                    key="f",
+                ))
             if kind == "room":
                 self._observe_room(value)
         self.session.sleep(ACTION_POLL_SECONDS)
@@ -706,12 +827,11 @@ class HotelEngine:
         self._approach_backing = False
         self._approach_back_side = APPROACH_BACK_SIDES[0]
         self._approach_walk_blind = False
+        self._approach_realign = False
         self._supply_turned = False
         self._shop_scan_started_at = None
         self._hourglass_room = None
         self._hourglass_since = None
-        self._hourglass_walk_attempts = 0
-        self._hourglass_turns_done = 0
         self._final_cleared_room = None
         self._final_stage = None
         self._prompt_missing_since = None
@@ -888,6 +1008,10 @@ class HotelEngine:
         self, x: int, *, approaching: bool, supply: bool = False,
     ) -> HotelAction:
         key, label, step = vision.door_turn(x, self._door_gain)
+        self._log(
+            f"DEBUG门牌 x={x} 偏移={x - vision.DOOR_AIM_X} 步长={step} "
+            f"增益={self._door_gain} 样本={self._door_turn_sample}"
+        )
         if key == "w":
             if supply:
                 label = "继续靠近补给商店"
@@ -897,6 +1021,17 @@ class HotelEngine:
         if supply:
             label = "对准补给商店"
         return HotelAction("turn", label, key=key, step=step)
+
+    def _hourglass_action(self, x: int) -> HotelAction:
+        """Steer onto the hourglass badge or walk once it is centred."""
+        key, _label, step = vision.hourglass_turn(x, self._door_gain)
+        self._log(
+            f"DEBUG沙漏牌 x={x} 偏移={x - vision.HOURGLASS_AIM_X} 步长={step} "
+            f"增益={self._door_gain} 样本={self._door_turn_sample}"
+        )
+        if key == "w":
+            return HotelAction("walk_hourglass", "靠近沙漏", key="w")
+        return HotelAction("turn", "转向对准沙漏", key=key, step=step)
 
     @staticmethod
     def _final_target_name(stage: str) -> str:
@@ -1002,6 +1137,26 @@ class HotelEngine:
                 return reward
             self._known_wait = True
             return None
+
+        # 「获得礼宾卡」奖励卡大图：顶部读到「获得礼宾卡」、卡面下方提示
+        # 「点击空白处关闭」时点空白处关闭。它是独立的奖励展示页，没有确认
+        # 键，因此不能走选卡流程（按 F / 数字键都不合适）。
+        reward_card = vision.reward_card_action(view)
+        if reward_card is not None:
+            if self._reward_card_clicks >= MAX_REWARD_CARD_CLICKS:
+                return HotelAction(
+                    "stop", "获得礼宾卡奖励卡点击空白后仍未关闭，已停止。",
+                )
+            if (self._reward_card_clicked_at is None
+                    or now - self._reward_card_clicked_at >= REWARD_COOLDOWN_SECONDS):
+                return reward_card
+            self._known_wait = True
+            return None
+        if (self._reward_card_clicked_at is not None
+                and now - self._reward_card_clicked_at >= REWARD_COOLDOWN_SECONDS):
+            # 页面消失并稳定一段时间后清零，下一张奖励卡仍有完整的重试次数。
+            self._reward_card_clicked_at = None
+            self._reward_card_clicks = 0
 
         exit_action = vision.settlement_exit_action(view)
         if exit_action is not None:
@@ -1211,16 +1366,18 @@ class HotelEngine:
             )
             # Later rooms ask the player to interact with the hourglass before
             # the door-selection prompt returns.  Entering while the camera is
-            # still turning can leave the hourglass off-screen, so rotate until
-            # the F prompt is visible instead of waiting for a door label.
+            # still turning can leave the hourglass off-screen, so steer onto
+            # the hourglass' floating battle badge and walk once it is centred
+            # instead of waiting for a door label.
             hint = view.text(vision.ROOM_START_HINT, scale=view.text_scale)
             hourglass_hint = "开启战斗" in hint and "选择一扇门" not in hint
             prompt_visible = room_prompt(view, room)
             # Once the hourglass prompt has been seen, its OCR can drop for a
-            # frame while the camera turns.  Keep alternating walk/turn until
-            # the next-room prompt comes back, bounded by the same hourglass
-            # timeout.  Without this, a missing prompt used to stop the run
-            # while the player was still outside the interaction range.
+            # frame while turning.  Keep steering with the remembered badge
+            # position until the next-room prompt comes back, bounded by the
+            # same hourglass timeout.  Without this, a missing prompt used to
+            # stop the run while the player was still outside the interaction
+            # range.
             hourglass_active = hourglass_hint or (
                 self._hourglass_room == room
                 and self._hourglass_since is not None
@@ -1230,8 +1387,6 @@ class HotelEngine:
                 if self._hourglass_room != room:
                     self._hourglass_room = room
                     self._hourglass_since = now
-                    self._hourglass_walk_attempts = 0
-                    self._hourglass_turns_done = 0
                     self._approach_started_at = None
                     self._approach_room = None
                     self._approach_supply = False
@@ -1239,6 +1394,7 @@ class HotelEngine:
                     self._approach_backing = False
                     self._approach_back_side = APPROACH_BACK_SIDES[0]
                     self._approach_walk_blind = False
+                    self._approach_realign = False
                     self._shop_scan_started_at = None
                     self._door_x = None
                     self._door_seen_at = None
@@ -1251,17 +1407,36 @@ class HotelEngine:
                         "stop",
                         "靠近沙漏后仍未出现开战提示，已停止并保留当前画面。",
                     )
-                if (self._hourglass_walk_attempts == 0
-                        or self._hourglass_turns_done >= self._hourglass_walk_attempts):
-                    return HotelAction("walk_hourglass", "靠近沙漏", key="w")
-                return HotelAction("turn", "转向对准沙漏", key=SEEK_TURN)
+                # The hourglass carries the same floating battle badge as a
+                # door (for example 精英战斗) directly above the glass.  Steer
+                # onto that badge like the final-room target: the old blind
+                # walk/turn alternation never aimed at the glass, so it only
+                # passed by instead of bringing up the F battle prompt.
+                target = vision.hourglass_target(view)
+                if target is not None:
+                    x = target[0]
+                    self._learn_door_gain(x, now)
+                    self._door_x = x
+                    self._door_seen_at = now
+                    return self._hourglass_action(x)
+                recent = (
+                    self._door_x is not None
+                    and self._door_seen_at is not None
+                    and now - self._door_seen_at <= DOOR_MEMORY_SECONDS
+                )
+                if recent and self._door_turn_sample is None:
+                    # The badge blinked out for a frame while turning: keep
+                    # steering with the last seen x instead of sweeping away.
+                    return self._hourglass_action(self._door_x)
+                if recent:
+                    self._known_wait = True
+                    return None
+                return HotelAction("turn", "寻找沙漏", key=SEEK_TURN)
             if self._hourglass_room == room and prompt_visible:
                 # Reaching the hourglass brought the door-selection prompt
                 # back; the next action can choose a battle door normally.
                 self._hourglass_room = None
                 self._hourglass_since = None
-                self._hourglass_walk_attempts = 0
-                self._hourglass_turns_done = 0
             if (approaching
                     and now - self._approach_started_at >= APPROACH_TIMEOUT_SECONDS):
                 if self._approach_supply:
@@ -1308,18 +1483,40 @@ class HotelEngine:
                 # A right-offset target is ignored because it may be another
                 # battle door left over after the chosen badge faded.
                 battle_target = self._visible_battle_target(view, room, now)
-                if (
-                    battle_target is not None
-                    and battle_target[0] <= vision.DOOR_AIM_X
+                if battle_target is not None and (
+                    # The chosen door's badge can sit right of the aim point
+                    # and still be inside the alignment band (for example
+                    # x=920): it still belongs to the chosen door, and
+                    # ignoring it used to count blind walks until the
+                    # engine backed off.
+                    battle_target[0]
+                    <= vision.DOOR_AIM_X + vision.DOOR_ALIGN_PX
+                    # While backing off, any recognised battle door is the
+                    # landmark the back-off is looking for.  Stop reversing
+                    # and steer back onto it, even when it is right of aim.
+                    or self._approach_backing
+                    # Steering back onto a door recovered right of the aim
+                    # point keeps accepting it while its badge moves across
+                    # the screen: a large turn can leave it still right of
+                    # the alignment band for the next frame.
+                    or self._approach_realign
                 ):
                     x = battle_target[0]
                     self._learn_door_gain(x, now)
                     self._door_x = x
                     self._door_seen_at = now
+                    if self._approach_backing:
+                        # The 30s approach deadline kept counting down while
+                        # the badge was lost.  A recovered door starts a
+                        # fresh approach window; otherwise the run would
+                        # stop on the very next frame after backing off.
+                        self._approach_started_at = now
+                        self._approach_realign = True
                     self._approach_blind_walks = 0
                     self._approach_backing = False
-                    if x < vision.DOOR_AIM_X - vision.DOOR_ALIGN_PX:
+                    if abs(x - vision.DOOR_AIM_X) > vision.DOOR_ALIGN_PX:
                         return self._door_action(x, approaching=True)
+                    self._approach_realign = False
                     return HotelAction("walk", "继续靠近战斗门", key="w")
                 if self._approach_backing:
                     return HotelAction(
@@ -1433,6 +1630,11 @@ class HotelEngine:
             if recent:
                 # Wait for the post-turn frame to expose the badge before
                 # issuing another turn from stale coordinates.
+                self._log(
+                    f"DEBUG门牌未重现 记忆x={self._door_x} 增益={self._door_gain} "
+                    f"样本={self._door_turn_sample} 距上次={now - self._door_seen_at:.2f}s"
+                )
+                self._log("DEBUG候选 " + " | ".join(_debug_words(view)[:20]))
                 self._known_wait = True
                 return None
             if approaching:
@@ -1560,7 +1762,112 @@ class HotelEngine:
                 hit = self.hit_factory(frame)
             except Exception:
                 hit = None
-        return entry_action(view, hit, level=self.level)
+        return self._training_entry_action(view, hit, now)
+
+    def _training_entry_action(self, view, hit, now):
+        """Drive the training-panel entry without acting on transition frames."""
+        action = entry_action(view, hit, level=self.level)
+        label = action.label if action is not None else None
+
+        # Once the card has been clicked, the menu closes, the screen loads
+        # and the player lands in the open world.  That arrival still shows
+        # the HUD hit used to open F2, so it must wait for the hotel prompt
+        # instead of toggling the training panel again.
+        if (self._training_card_at is not None
+                and self._training_enter_at is None
+                and label != "打开希尔伯特旅馆"):
+            # Still seeing the card page falls through to the bounded click
+            # retry below.  Any other recognized follow-up (entrance prompt,
+            # lobby, registration or a stop rule) means the entry menu has
+            # handed over and must not be hidden behind the arrival wait.
+            if label not in (
+                None,
+                "打开待办事项",
+                "选择希尔伯特旅馆页签",
+            ):
+                return action
+            if now - self._training_card_at < TRAINING_CARD_TIMEOUT_SECONDS:
+                self._known_wait = True
+                return None
+            return HotelAction(
+                "stop",
+                "打开希尔伯特旅馆后未到达旅馆入口，已停止（未发送猜测输入）。",
+            )
+
+        if label == "打开待办事项" and self._training_panel_at is not None:
+            elapsed = now - self._training_panel_at
+            if elapsed < TRAINING_PANEL_RETRY_SECONDS:
+                self._known_wait = True
+                return None
+            if self._training_panel_presses >= MAX_TRAINING_PANEL_PRESSES:
+                return HotelAction(
+                    "stop",
+                    "打开待办事项后页面未切换，已停止（未继续重复按键）。",
+                )
+            return action
+
+        if label == "选择希尔伯特旅馆页签" and self._training_tab_at is not None:
+            elapsed = now - self._training_tab_at
+            if elapsed < TRAINING_TAB_RETRY_SECONDS:
+                self._known_wait = True
+                return None
+            if self._training_tab_clicks >= MAX_TRAINING_TAB_CLICKS:
+                return HotelAction(
+                    "stop",
+                    "点击希尔伯特旅馆页签后页面未切换，已停止（未继续重复点击）。",
+                )
+            return action
+
+        if label == "打开希尔伯特旅馆" and self._training_card_at is not None:
+            elapsed = now - self._training_card_at
+            if elapsed < TRAINING_CARD_RETRY_SECONDS:
+                self._known_wait = True
+                return None
+            if self._training_card_clicks >= MAX_TRAINING_CARD_CLICKS:
+                return HotelAction(
+                    "stop",
+                    "点击希尔伯特旅馆卡片后页面未切换，已停止（未继续重复点击）。",
+                )
+            return action
+
+        if label == "进入希尔伯特旅馆" and self._training_enter_at is not None:
+            elapsed = now - self._training_enter_at
+            if elapsed < TRAINING_ENTER_RETRY_SECONDS:
+                self._known_wait = True
+                return None
+            if self._training_enter_presses >= MAX_TRAINING_ENTER_PRESSES:
+                return HotelAction(
+                    "stop",
+                    "进入希尔伯特旅馆后页面未切换，已停止（未继续重复按键）。",
+                )
+            return action
+
+        if action is None:
+            if self._training_panel_at is not None and self._training_tab_at is None:
+                if now - self._training_panel_at < TRAINING_PANEL_TIMEOUT_SECONDS:
+                    self._known_wait = True
+                    return None
+                return HotelAction(
+                    "stop",
+                    "打开待办事项后未识别到待办事项页面，已停止（未发送猜测输入）。",
+                )
+            if self._training_tab_at is not None and self._training_card_at is None:
+                if now - self._training_tab_at < TRAINING_TAB_TIMEOUT_SECONDS:
+                    self._known_wait = True
+                    return None
+                return HotelAction(
+                    "stop",
+                    "切换到希尔伯特旅馆页签后未识别到旅馆页面，已停止（未发送猜测输入）。",
+                )
+            if self._training_enter_at is not None:
+                if now - self._training_enter_at < TRAINING_ENTER_TIMEOUT_SECONDS:
+                    self._known_wait = True
+                    return None
+                return HotelAction(
+                    "stop",
+                    "进入希尔伯特旅馆后未识别到旅馆大厅，已停止（未发送猜测输入）。",
+                )
+        return action
 
     def _bonus_failure_message(self) -> str:
         if self.reward == "single":
@@ -1575,6 +1882,9 @@ class HotelEngine:
             self.guard()
             frame = self.session.screen()
             view = self.reader(frame)
+            if getattr(self, "_debug_grab", False):
+                self._debug_grab = False
+                self.session.save(frame, "after_turn")
             if self._exit_clicked_at is not None and vision.returned_home(view):
                 self._home_frames += 1
                 if self._home_frames >= HOME_CONFIRM_FRAMES:

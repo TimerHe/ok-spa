@@ -229,8 +229,8 @@ TASK_SETTINGS: dict[str, dict] = {
         "note_en": "Running the shop consumes service opportunities. A zero claim limit stops before collecting rewards.",
     },
     "AutoHotelTask": {
-        "summary_zh": "从游戏内主菜单进入希尔伯特旅馆，按所选关卡、难度和推荐队伍登记入住，逐房间战斗并在最终住宿激励中按设置领取双倍、单倍或放弃，随后从结算页退出；也可在房间或战斗中途接管当前对局。",
-        "summary_en": "Enters Hilbert Hotel from the in-game main menu, registers with the chosen level, difficulty, and recommended team, clears the rooms in simplified combat, claims the configured double, single, or declined final lodging reward, and exits from the settlement summary; it can also resume an active room or battle from the top-left HUD.",
+        "summary_zh": "从大世界按 F2 打开待办事项，切到希尔伯特旅馆页签并点击旅馆卡片，在入口按 F 进入；按所选关卡、难度和推荐队伍登记入住，逐房间战斗并在最终住宿激励中按设置领取双倍、单倍或放弃，随后从结算页退出；也可在房间或战斗中途接管当前对局。",
+        "summary_en": "Opens 待办事项 from the open-world HUD with F2, switches to the 希尔伯特旅馆 tab, clicks the hotel card, and presses F at the entrance; registers with the chosen level, difficulty, and recommended team, clears the rooms in simplified combat, claims the configured double, single, or declined final lodging reward, and exits from the settlement summary; it can also resume an active room or battle from the top-left HUD.",
         "fields": (
             _field(
                 "Level", "旅馆关卡", "Hotel level", kind="enum",
@@ -269,8 +269,8 @@ TASK_SETTINGS: dict[str, dict] = {
                 tip_en="Continue a room or battle already in progress using the level and difficulty shown in the top-left HUD.",
             ),
         ),
-        "note_zh": "启动后会实际开战、在战后选卡时用数字键 2 选中间一张再按 F 确认（不点击卡面）、关闭奖励弹窗，并按「最终住宿激励」选择领取双倍、单倍或放弃，随后从结算页退出；不购买物品或体力、不重新挑战。只有四个队伍槽位都确认是空位且能看到「推荐搭档」时才会按推荐队伍设置应用方案；已有阵容、手动编队或无法确认时会停下。遇到特殊页面、关卡/难度不明、战斗失败或房号冲突时会停下并截图。可从主菜单「城中大事」进入，也可在房间或战斗中途启动；开启「中途继续当前对局」时按左上角 HUD 接管当前对局。",
-        "note_en": "Starting the task really starts fights, selects the middle card with the number key 2 and confirms it with F whenever a post-battle selection appears (never clicking the card face), closes reward popups, claims the configured double, single, or declined final lodging reward, and exits from the settlement summary. It never buys items, buys stamina, or retries a failed battle. It applies the configured recommended team only when all four party slots are confirmed empty and 推荐搭档 is visible; it leaves the party unchanged and stops for an existing party, Manual, or an unconfirmed lineup. It stops and saves a screenshot on special pages, unclear level or difficulty, battle failure, or conflicting room numbers. Start from the in-game main menu with 城中大事 visible, or start inside a room or battle with Resume Current Run enabled to adopt the run from the top-left HUD.",
+        "note_zh": "启动后会实际开战、在战后选卡时用数字键 2 选中间一张再按 F 确认（不点击卡面）、关闭奖励弹窗，并按「最终住宿激励」选择领取双倍、单倍或放弃，随后从结算页退出；不购买物品或体力、不重新挑战。只有四个队伍槽位都确认是空位且能看到「推荐搭档」时才会按推荐队伍设置应用方案；已有阵容、手动编队或无法确认时会停下。遇到特殊页面、关卡/难度不明、战斗失败或房号冲突时会停下并截图。可从大世界按 F2 打开待办事项，切到希尔伯特旅馆页签并点击旅馆卡片，在入口按 F 进入；也可在入口、大厅、登记页或房间、战斗中途启动；开启「中途继续当前对局」时按左上角 HUD 接管当前对局。",
+        "note_en": "Starting the task really starts fights, selects the middle card with the number key 2 and confirms it with F whenever a post-battle selection appears (never clicking the card face), closes reward popups, claims the configured double, single, or declined final lodging reward, and exits from the settlement summary. It never buys items, buys stamina, or retries a failed battle. It applies the configured recommended team only when all four party slots are confirmed empty and 推荐搭档 is visible; it leaves the party unchanged and stops for an existing party, Manual, or an unconfirmed lineup. It stops and saves a screenshot on special pages, unclear level or difficulty, battle failure, or conflicting room numbers. From the open-world HUD, press F2 to open 待办事项, switch to the 希尔伯特旅馆 tab, click the hotel card, and press F at the entrance; it can also start at the entrance, lobby, registration page, room, or battle. With Resume Current Run enabled, adopt a run inside a room or battle from the top-left HUD.",
     },
     "AutoCollectCluesTask": {
         "summary_zh": "自动识别并点击画面中的线索，没有线索时按住 S 转动镜头继续寻找，最后结束观察。",

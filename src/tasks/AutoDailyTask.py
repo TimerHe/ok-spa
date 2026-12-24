@@ -56,8 +56,10 @@ class AutoDailyTask(AutoEstateTask):
         self.description = (
             "One-click daily routine with an independent switch for every step. Turn "
             "steps on or off and drag them into the order you want: City Estate ordinary "
-            "income, 城中漫游 rewards, 侦探行令 rewards, 阶段计划 rewards, sign-in, and mailbox "
-            "claim-all. Sign-in and mail are opt-in OCR steps. A failed step does not end "
+            "income, 城中漫游 rewards, 侦探行令 rewards, 阶段计划 rewards, the merged activity "
+            "rewards page, and mailbox claim-all. Activity and mail are opt-in OCR steps; "
+            "activity opens with F1 from the world or 城中大事 from the main menu, "
+            "then claims only explicit 待领取 rewards. A failed step does not end "
             "the run: later steps still run, and the final message lists which steps "
             "succeeded and which failed. Every claim is checked against its receipt and "
             "never buys levels, passes or bundles. The optional Run Auto Training module "
@@ -97,8 +99,8 @@ class AutoDailyTask(AutoEstateTask):
             "Coffee Idle Max Claims": "Maximum confirmed coffee claims this idle-cleanup step may make in one Daily run (1-99). It is separate from the number of attempted rounds.",
             "Claim Daily Rewards": "Legacy compatibility setting. It is applied only once "
                                    "during migration to carry an old off state into the "
-                                   "individual step switches, then ignored. Use the six step "
-                                   "switches on the Daily Tasks page.",
+                                   "individual step switches, then ignored. Use the individual "
+                                   "step switches on the Daily Tasks page.",
             "Claim Roam Rewards": "Claim free 城中漫游 rewards: completed task rows and "
                                   "red-dotted 20–100 activity tiers. Requires Read Only "
                                   "(No Claim) to be off.",
@@ -107,9 +109,12 @@ class AutoDailyTask(AutoEstateTask):
                                   "never buys levels or unlocks passes.",
             "Claim Stage Plan Rewards": "Claim red-dotted 阶段计划 stage rewards. Requires "
                                         "Read Only (No Claim) to be off.",
-            "Claim Sign-in Rewards": "Opt-in OCR step: claim 开幕签到 only when exactly one "
-                                      "待领取 card and its 领取 button are confirmed twice. "
-                                      "Unknown layouts stop without input.",
+            "Claim Activity Rewards": "Opt-in OCR step for the merged 开幕签到 / 十四日推演 "
+                                      "page (城中大事). From the world it presses F1; from the "
+                                      "main menu it clicks 城中大事. Each explicit 待领取 reward "
+                                      "is clicked one at a time and settled only by a receipt "
+                                      "or a stable state change. Unknown layouts stop without "
+                                      "input.",
             "Claim Mail Rewards": "Opt-in OCR step: use only the single visible 领取全部 / "
                                   "一键领取 button. Single attachments are left alone; never "
                                   "selects, deletes, or reads mail content.",

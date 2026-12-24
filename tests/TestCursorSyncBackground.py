@@ -338,6 +338,66 @@ class TestCursorSyncHold(CursorSyncTestBase):
         self.assertEqual(self.interaction._held_mouse_keys, set())
         self.assertEqual(self.interaction._held_real_keys, set())
 
+    def test_posted_hold_becomes_stale_when_the_game_comes_forward(self):
+        self.assertTrue(self.interaction.mouse_down(key="left"))
+        state = self.interaction.mouse_hold_state("left")
+        self.assertTrue(state.current)
+        self.assertFalse(state.real)
+        self.assertEqual(state.mode, "posted")
+
+        self.foreground_hwnd = GAME_HWND
+        self.interaction.on_visible(True)
+        stale = self.interaction.mouse_hold_state("left")
+        self.assertFalse(stale.current)
+        self.assertFalse(stale.real)
+        # The route changed, but the backend still owns the posted button.
+        self.assertEqual(self.interaction.input_ownership().mouse, frozenset({"left"}))
+
+        self.assertTrue(self.interaction.mouse_up(key="left"))
+        self.assertEqual(len(self.messages_of(win32con.WM_LBUTTONUP)), 1)
+        self.assertIsNone(self.interaction.mouse_hold_state("left"))
+        self.assertEqual(self.interaction.input_ownership().mouse, frozenset())
+
+    def test_real_hold_becomes_stale_when_the_game_loses_foreground(self):
+        self.foreground_hwnd = GAME_HWND
+        self.assertTrue(self.interaction.mouse_down(key="left"))
+        state = self.interaction.mouse_hold_state("left")
+        self.assertTrue(state.current)
+        self.assertTrue(state.real)
+        self.assertEqual(state.mode, "real")
+
+        self.foreground_hwnd = OTHER_HWND
+        self.interaction.on_visible(False)
+        stale = self.interaction.mouse_hold_state("left")
+        self.assertFalse(stale.current)
+        self.assertTrue(stale.real)
+        # Never forget a physically held real button: the next frame must be
+        # able to lift it even though the game can no longer receive the combo.
+        ownership = self.interaction.input_ownership()
+        self.assertEqual(ownership.mouse, frozenset({"left"}))
+        self.assertTrue(ownership.borrowed_cursor)
+
+        self.assertTrue(self.interaction.mouse_up(key="left"))
+        self.assertEqual(self.real_buttons, [(True, "left"), (False, "left")])
+        self.assertIsNone(self.interaction.mouse_hold_state("left"))
+        self.assertFalse(self.interaction.input_ownership().borrowed_cursor)
+
+    def test_hold_route_is_fresh_across_polls_until_the_route_changes(self):
+        self.interaction.mouse_down(key="left")
+        first = self.interaction.mouse_hold_state("left")
+        second = self.interaction.mouse_hold_state("left")
+        self.assertTrue(first.current)
+        self.assertTrue(second.current)
+        self.assertEqual(first.route_epoch, second.route_epoch)
+
+        # Polling observes a missed callback between two foreground probes.
+        self.foreground_hwnd = GAME_HWND
+        stale = self.interaction.mouse_hold_state("left")
+        self.assertFalse(stale.current)
+        self.assertEqual(first.route_epoch, stale.route_epoch)
+        self.assertNotEqual(self.interaction._route_epoch, first.route_epoch)
+        self.assertTrue(self.interaction.mouse_up(key="left"))
+
     def test_foreground_hold_destroy_releases_real_button(self):
         self.foreground_hwnd = GAME_HWND
         self.interaction.mouse_down(key="middle")
@@ -367,6 +427,55 @@ class TestCursorSyncHold(CursorSyncTestBase):
         self.assertEqual(len(self.messages_of(win32con.WM_LBUTTONDOWN)), 1)
         self.assertEqual(len(self.messages_of(win32con.WM_LBUTTONUP)), 1)
         self.assertEqual(self.interaction._held_mouse_keys, set())
+
+    def test_posted_hold_refreshes_on_a_limited_cadence_at_the_same_target(self):
+        clock = [100.0]
+        with patch.object(cursor_sync.time, "monotonic", side_effect=lambda: clock[0]):
+            self.assertTrue(self.interaction.mouse_down(key="left"))
+            first = self.messages_of(win32con.WM_LBUTTONDOWN)
+            self.assertEqual(len(first), 1)
+            # 同一帧/过快的重复 HUD 更新不能放大成连续 WM_LBUTTONDOWN。
+            self.assertFalse(self.interaction.refresh_mouse_hold("left"))
+            clock[0] += 0.36
+            self.assertTrue(self.interaction.refresh_mouse_hold("left"))
+            self.assertFalse(self.interaction.refresh_mouse_hold("left"))
+            clock[0] += 0.36
+            self.assertTrue(self.interaction.refresh_mouse_hold("left"))
+            clock[0] += 0.36
+            self.assertTrue(self.interaction.refresh_mouse_hold("left"))
+            clock[0] += 1.0
+            self.assertFalse(self.interaction.refresh_mouse_hold("left"))
+            refreshed = self.messages_of(win32con.WM_LBUTTONDOWN)
+            self.assertEqual(len(refreshed), 4)
+            self.assertEqual({entry[0] for entry in refreshed}, {GAME_HWND})
+            self.assertEqual({entry[3] for entry in refreshed}, {first[0][3]})
+            self.assertEqual(
+                self.interaction.mouse_hold_state("left").target,
+                self.interaction._hold_targets["left"],
+            )
+            self.assertTrue(self.interaction.mouse_up(key="left"))
+            self.assertEqual(len(self.messages_of(win32con.WM_LBUTTONUP)), 1)
+
+    def test_hold_refresh_is_disabled_for_real_holds_stale_routes_and_busy_input(self):
+        clock = [200.0]
+        with patch.object(cursor_sync.time, "monotonic", side_effect=lambda: clock[0]):
+            self.assertTrue(self.interaction.mouse_down(key="left"))
+            self.user_busy = True
+            clock[0] += 1.0
+            self.assertFalse(self.interaction.refresh_mouse_hold("left"))
+            self.user_busy = False
+            self.foreground_hwnd = GAME_HWND
+            self.assertFalse(self.interaction.refresh_mouse_hold("left"))
+            self.assertEqual(len(self.messages_of(win32con.WM_LBUTTONDOWN)), 1)
+            self.assertTrue(self.interaction.mouse_up(key="left"))
+
+            self.foreground_hwnd = GAME_HWND
+            self.assertTrue(self.interaction.mouse_down(key="left"))
+            clock[0] += 1.0
+            self.assertFalse(self.interaction.refresh_mouse_hold("left"))
+            self.assertEqual(self.real_buttons, [(True, "left")])
+            self.assertTrue(self.interaction.mouse_up(key="left"))
+            self.assertEqual(self.real_buttons, [(True, "left"), (False, "left")])
 
 
 class TestCursorSyncAppStateSpoof(CursorSyncTestBase):
@@ -555,7 +664,6 @@ class TestCursorSyncClassification(unittest.TestCase):
                 self.assertEqual(separator, " - ")
                 self.assertEqual(parsed_title, "CursorSyncBackground")
                 self.assertEqual(description, expected_description)
-                self.assertNotIn("Els", label)
                 self.assertNotIn("移植", label)
 
     def test_interaction_picker_label_does_not_override_ok_script_methods(self):

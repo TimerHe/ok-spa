@@ -1,21 +1,23 @@
-"""Conservative readings for optional daily sign-in, mail and forecast pages.
+"""Conservative readings for the optional daily activity and mail pages.
 
-Sign-in keeps its visible-label OCR.  The mailbox has no reliable OCR label on
-its Esc-menu envelope shortcut, and its greyed-out "领取全部" is still read by
-OCR as actionable.  Mailbox navigation and button state therefore use small
-grayscale crops calibrated against real 1920x1080 frames.  A template must be
-the unique sufficiently strong match in its expected region; additionally the
-claim-all tone has to agree with the matched state and with a bright per-mail
-indicator remaining after all-mail claims.  Otherwise the reading is unknown
-and no input is authorized.  The runner still captures fresh frames and asks
-for stable agreement before clicking.
+The activity page (城中大事) is read from visible Chinese labels.  Its former
+separate 开幕签到 and 十四日推演 pages are one page in the current client: the
+same 待领取 label marks every claimable reward there.  Only an explicit
+「待领取」 in the reward grid offers a click target; already claimed, future
+（待签到 / 明日可领） and unrecognized cards never do.  The 待签到 label is only
+a waiting marker, never a claim button.
 
-The optional fourteen-day forecast page has not been calibrated against real
-16:9 frames yet, so ``forecast`` always reads ``None``: nothing about its
-entry, title, button or thresholds is guessed.  The runner can only be
-exercised with test doubles until those frames exist.
+The mailbox has no reliable OCR label on its Esc-menu envelope shortcut, and
+its greyed-out "领取全部" is still read by OCR as actionable.  Mailbox
+navigation and button state therefore use small grayscale crops calibrated
+against real 1920x1080 frames.  A template must be the unique sufficiently
+strong match in its expected region; additionally the claim-all tone has to
+agree with the matched state and with a bright per-mail indicator remaining
+after all-mail claims.  Otherwise the reading is unknown and no input is
+authorized.  The runner still captures fresh frames and asks for stable
+agreement before clicking.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
@@ -24,9 +26,11 @@ import numpy as np
 
 from src.daily_rewards_reader import HEIGHT, RewardsReader, WIDTH, gray
 
-SIGNIN_TITLE = "开幕签到"
-SIGNIN_STATES = ("待领取", "已领取", "待签到")
-SIGNIN_ACTIONS = ("领取", "立即领取")
+ACTIVITY_TITLE = "城中大事"
+ACTIVITY_READY = "待领取"
+ACTIVITY_DONE = ("已领取", "已签到")
+ACTIVITY_WAITING = ("待签到", "明日可领")
+ACTIVITY_STATES = (ACTIVITY_READY, *ACTIVITY_DONE, *ACTIVITY_WAITING)
 
 _TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "assets" / "daily" / "templates"
 _MAIL_TEMPLATES = {
@@ -167,13 +171,18 @@ def mail_entry_point(image):
     return (round(x1 + x + tw / 2), round(y1 + y + th / 2))
 
 @dataclass(frozen=True)
-class SignInSnapshot:
-    """A stable-looking sign-in page reading; ``unknown`` never authorizes input."""
+class ActivitySnapshot:
+    """A stable-looking activity-page reading; ``unknown`` never authorizes input.
+
+    ``states`` carries only the ordered label texts, so harmless OCR jitter in
+    pixel positions cannot prevent two frames from agreeing.  ``ready_points``
+    are the click targets for this particular frame and are excluded from
+    equality for the same reason.
+    """
 
     kind: str
-    point: tuple[int, int] | None = None
-    ready_x: int | None = None
-    states: tuple[tuple[str, int], ...] = ()
+    ready_points: tuple[tuple[int, int], ...] = field(default=(), compare=False)
+    states: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -185,56 +194,45 @@ class MailSnapshot:
     label: str = ""
 
 
-@dataclass(frozen=True)
-class ForecastSnapshot:
-    """Fourteen-day forecast state.  ``ready`` is the only value offering a click."""
-
-    kind: str
-    point: tuple[int, int] | None = None
-    label: str = ""
-
-
 class DailyExtrasReader(RewardsReader):
-    """Read sign-in by OCR and the mailbox by calibrated visual evidence."""
+    """Read the activity page by OCR and the mailbox by calibrated visual evidence."""
 
     def full_rows(self, image):
         return self.words(image, 0, 0, WIDTH, HEIGHT, .76, 1.0)
 
-    def signin(self, image):
-        """Return a sign-in snapshot, or ``None`` when this is not that page.
+    def activity(self, image):
+        """Return an activity-page snapshot, or ``None`` when this is not that page.
 
-        Seven ordered card states are required.  Exactly one ``待领取`` card
-        must have one matching claim button in its own column; otherwise the
-        snapshot is ``unknown`` and the runner sends no input.
+        The title must sit in the top-left header of the 城中大事 page (the
+        same wording is also an Esc-menu entry elsewhere, so coordinates are
+        required).  Reward labels are read only from the right-hand reward
+        grid.  Every explicit 待领取 label there is a target, in reading
+        order; duplicated/overlapping targets make the whole reading unknown.
         """
         rows = self.full_rows(image)
-        if not any(text == SIGNIN_TITLE for text, _, _ in rows):
+        if not any(text == ACTIVITY_TITLE and x <= 350 and y <= 100
+                   for text, x, y in rows):
             return None
-        states = [
-            (text, x, y) for text, x, y in rows
-            if text in SIGNIN_STATES and 250 <= x <= 1250 and 320 <= y <= 690
-        ]
-        ordered = sorted(states, key=lambda item: item[1])
-        states_key = tuple((text, x) for text, x, _ in ordered)
-        if len(ordered) != 7:
-            return SignInSnapshot("unknown", states=states_key)
-        if any(b[1] - a[1] < 35 for a, b in zip(ordered, ordered[1:])):
-            return SignInSnapshot("unknown", states=states_key)
-        ready = [item for item in ordered if item[0] == "待领取"]
+        labels = sorted(
+            ((text, x, y) for text, x, y in rows
+             if text in ACTIVITY_STATES and 640 <= x <= 1260 and 240 <= y <= 700),
+            key=lambda item: (item[2], item[1]),
+        )
+        states = tuple(text for text, _, _ in labels)
+        ready = [(x, y) for text, x, y in labels if text == ACTIVITY_READY]
+        if any(abs(x - other_x) <= 30 and abs(y - other_y) <= 30
+               for index, (x, y) in enumerate(ready)
+               for other_x, other_y in ready[index + 1:]):
+            return ActivitySnapshot("unknown", states=states)
         if not ready:
-            kind = "waiting" if any(text == "待签到" for text, _, _ in ordered) else "done"
-            return SignInSnapshot(kind, states=states_key)
-        if len(ready) != 1:
-            return SignInSnapshot("unknown", states=states_key)
-        _, ready_x, ready_y = ready[0]
-        actions = [
-            (x, y) for text, x, y in rows
-            if text in SIGNIN_ACTIONS and abs(x - ready_x) <= 65
-            and abs(y - ready_y) <= 170
-        ]
-        if len(actions) != 1:
-            return SignInSnapshot("unknown", ready_x=ready_x, states=states_key)
-        return SignInSnapshot("ready", point=actions[0], ready_x=ready_x, states=states_key)
+            if any(text in ACTIVITY_WAITING for text in states):
+                kind = "waiting"
+            elif any(text in ACTIVITY_DONE for text in states):
+                kind = "done"
+            else:
+                kind = "unknown"
+            return ActivitySnapshot(kind, states=states)
+        return ActivitySnapshot("ready", ready_points=tuple(ready), states=states)
 
     def mail(self, image):
         """Read the mailbox from its header/footer templates and claim-all tone."""
@@ -259,47 +257,20 @@ class DailyExtrasReader(RewardsReader):
             return MailSnapshot("done")
         return MailSnapshot("unknown")
 
-    def forecast(self, image):
-        """Read the fourteen-day forecast page, or ``None`` when unconfirmed.
-
-        There are no real 16:9 frames of this page yet, so its entry, title,
-        claim button, regions and thresholds are not guessed here.  Until a
-        future change calibrates them from real frames (2304x1296 preferred,
-        1920x1080 and at least 1280x720), this method never recognizes the
-        page: it returns ``None``, so neither navigation nor the runner can
-        send a click for the forecast step.
-        """
-        return None
-
     def menu_entry(self, image, kind):
-        """Locate an unambiguous city-events or mailbox entry in the Esc menu.
+        """Locate an unambiguous 城中大事 or mailbox entry in the Esc menu.
 
-        The real Esc menu labels the sign-in hub 城中大事.  The previous
-        generic 活动/活动中心 guesses could match an unrelated entry; the
-        sign-in task never reached a verified page with those labels.
+        The real Esc menu labels the activity hub 城中大事.  Generic 活动 /
+        活动中心 guesses could match an unrelated entry and are not accepted.
         """
-        if kind not in ("signin", "mail") or not self.is_menu(gray(image)):
+        if kind not in ("activity", "mail") or not self.is_menu(gray(image)):
             return None
         rows = self.full_rows(image)
-        if kind == "signin":
+        if kind == "activity":
             candidates = [
                 (x, y) for text, x, y in rows
                 if text == "城中大事" and 90 <= x <= 470 and 310 <= y <= 510
             ]
         else:
             return mail_entry_point(image)
-        return candidates[0] if len(candidates) == 1 else None
-
-    def signin_tab(self, image):
-        """Locate a unique 开幕签到 entry on the city-events hub.
-
-        The hub's parent-tab wording is not assumed: only the task's own
-        visible title is required.  ``signin`` is checked before this method,
-        so the title on an already-open sign-in page is never clicked.
-        """
-        rows = self.full_rows(image)
-        candidates = [
-            (x, y) for text, x, y in rows
-            if text == SIGNIN_TITLE and 20 <= x <= 1200 and 100 <= y <= 650
-        ]
         return candidates[0] if len(candidates) == 1 else None

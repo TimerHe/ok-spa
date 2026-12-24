@@ -1,4 +1,4 @@
-"""Offline fail-closed tests for optional OCR daily sign-in/mail modules."""
+"""Offline fail-closed tests for the optional activity/mail modules."""
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,12 +20,24 @@ def full_box(text, cx, cy, width=60, height=20):
     return ocr_box(text, cx, cy, width, height, x0=0, y0=0, scale=1)
 
 
-def signin_boxes(states=None, actions=None):
-    states = states or ["已领取", "待领取", "已领取", "已领取", "待签到", "已领取", "已领取"]
-    actions = [(430, 560)] if actions is None else actions
-    boxes = [full_box("开幕签到", 220, 120)]
-    boxes += [full_box(text, 300 + i * 100, 600) for i, text in enumerate(states)]
-    boxes += [full_box("领取", x, y) for x, y in actions]
+# Real labels observed on the 1920x1080 城中大事 page, downscaled to 1280x720.
+_ACTIVITY_STATE_POSITIONS = (
+    (718, 384), (850, 383), (984, 383), (1116, 382),
+    (694, 416), (716, 565), (850, 564), (1048, 563),
+)
+_ACTIVITY_STATE_LABELS = (
+    "已领取", "已领取", "已领取", "待领取",
+    "明日可领", "待签到", "待签到", "待签到",
+)
+
+
+def activity_boxes(states=None, extra=()):
+    """Build OCR rows from the real activity page layout (1280x720 coords)."""
+    labels = _ACTIVITY_STATE_LABELS if states is None else states
+    boxes = [full_box("城中大事", 104, 42)]
+    boxes += [full_box(text, x, y) for text, (x, y) in
+              zip(labels, _ACTIVITY_STATE_POSITIONS)]
+    boxes += list(extra)
     return boxes
 
 
@@ -64,46 +76,66 @@ def mail_ready_point():
 
 
 class TestDailyExtrasReader(unittest.TestCase):
-    def test_signin_needs_seven_states_and_one_claim_per_ready_card(self):
-        reader = DailyExtrasReader(task=FakeOcrTask(signin_boxes()))
-        snap = reader.signin(blank())
+    def test_activity_reads_title_and_explicit_ready_labels_only(self):
+        reader = DailyExtrasReader(task=FakeOcrTask(activity_boxes()))
+        snap = reader.activity(blank())
         self.assertEqual(snap.kind, "ready")
-        self.assertEqual(snap.point, (430, 560))  # action sits above the footer state
-        self.assertEqual(snap.ready_x, 400)
-        self.assertEqual(len(snap.states), 7)
+        self.assertEqual(snap.ready_points, ((1116, 382),))
+        # States are ordered by reading position and carry wording only, so
+        # harmless OCR jitter in coordinates does not break frame agreement.
+        self.assertEqual(snap.states, (
+            "待领取", "已领取", "已领取", "已领取", "明日可领",
+            "待签到", "待签到", "待签到",
+        ))
 
-        for states, actions, kind in [
-            (["已领取"] * 7, [None], "done"),
-            (["已领取"] * 6 + ["待签到"], [None], "waiting"),
-            (["待领取"] * 2 + ["已领取"] * 5, [(430, 560)], "unknown"),
-            (["已领取", "待领取"] + ["已领取"] * 5, [None], "unknown"),
-            (["已领取"] * 6, [None], "unknown"),
+        for states, kind in [
+            (["已领取"] * 8, "done"),
+            (["待签到"] * 8, "waiting"),
+            (["已领取"] * 7 + ["待签到"], "waiting"),
+            (["待领取"] * 2 + ["已领取"] * 6, "ready"),
+            ([], "unknown"),
         ]:
-            if actions == [None]:
-                actual = signin_boxes(states, actions=[])
-                # Remove the default ready card so non-ready fixtures do not gain one.
-                actual = [box for box in actual
-                          if not (box.name == "待领取" and box.name not in states)]
-            else:
-                actual = signin_boxes(states, actions)
-            value = DailyExtrasReader(task=FakeOcrTask(actual)).signin(blank())
-            self.assertEqual(value.kind, kind)
+            value = DailyExtrasReader(task=FakeOcrTask(activity_boxes(states))).activity(blank())
+            self.assertEqual(value.kind, kind, states)
             if kind == "ready":
-                self.assertIsNotNone(value.point)
+                self.assertEqual(len(value.ready_points), 2)
             else:
-                self.assertIsNone(value.point)
+                self.assertEqual(value.ready_points, ())
 
-    def test_signin_ambiguous_or_misaligned_action_never_offers_a_click(self):
-        for actions in ([], [(500, 560)], [(430, 560), (400, 640)], [(430, 300)]):
-            reader = DailyExtrasReader(task=FakeOcrTask(signin_boxes(actions=actions)))
-            value = reader.signin(blank())
-            self.assertEqual(value.kind, "unknown")
-            self.assertIsNone(value.point)
-        below = signin_boxes(actions=[(400, 650)])
-        self.assertEqual(DailyExtrasReader(task=FakeOcrTask(below)).signin(blank()).point,
-                         (400, 650))
-        self.assertIsNone(DailyExtrasReader(task=FakeOcrTask([full_box("领取", 100, 100)]))
-                          .signin(blank()))
+        two = DailyExtrasReader(task=FakeOcrTask(activity_boxes(
+            ["待领取", "待领取", "已领取", "已领取", "明日可领",
+             "待签到", "待签到", "待签到"],
+        ))).activity(blank())
+        self.assertEqual(two.kind, "ready")
+        self.assertEqual(two.ready_points, ((850, 383), (718, 384)))
+
+    def test_activity_needs_the_page_title_in_the_header(self):
+        default = activity_boxes()
+        no_title = [box for box in default if box.name != "城中大事"]
+        self.assertIsNone(DailyExtrasReader(task=FakeOcrTask(no_title)).activity(blank()))
+        low_title = [box for box in default if box.name != "城中大事"]
+        low_title.append(full_box("城中大事", 104, 230))
+        self.assertIsNone(DailyExtrasReader(task=FakeOcrTask(low_title)).activity(blank()))
+        for wrong in ("活动", "活动中心", "十四日推演"):
+            wrong_title = [box for box in default if box.name != "城中大事"]
+            wrong_title.append(full_box(wrong, 104, 42))
+            self.assertIsNone(DailyExtrasReader(task=FakeOcrTask(wrong_title)).activity(blank()))
+
+    def test_activity_states_outside_the_reward_grid_are_ignored(self):
+        labels = ["已领取"] * 8
+        boxes = activity_boxes(labels)
+        boxes.append(full_box("待领取", 500, 300))
+        boxes.append(full_box("待领取", 1200, 750))
+        snap = DailyExtrasReader(task=FakeOcrTask(boxes)).activity(blank())
+        self.assertEqual(snap.kind, "done")
+        self.assertEqual(snap.ready_points, ())
+
+    def test_activity_duplicate_ready_text_never_offers_a_click(self):
+        boxes = activity_boxes(extra=[full_box("待领取", 1100, 382)])
+        snap = DailyExtrasReader(task=FakeOcrTask(boxes)).activity(blank())
+        self.assertEqual(snap.kind, "unknown")
+        self.assertEqual(snap.ready_points, ())
+        self.assertTrue(snap.states)
 
     def test_mail_distinguishes_bright_ready_from_disabled_all_read_button(self):
         reader = DailyExtrasReader(task=FakeOcrTask([]))
@@ -121,37 +153,28 @@ class TestDailyExtrasReader(unittest.TestCase):
         self.assertEqual(reader.mail(mail_frame("missing")).kind, "unknown")
         self.assertIsNone(reader.mail(blank()))
 
-    def test_menu_and_event_tab_require_a_unique_label_on_the_expected_screen(self):
+    def test_menu_and_event_entry_require_a_unique_label_on_the_right_screen(self):
         boxes = [full_box("城中大事", 200, 400)]
         reader = DailyExtrasReader(task=FakeOcrTask(boxes))
         frame = menu()
-        self.assertEqual(reader.menu_entry(frame, "signin"), (200, 400))
-        self.assertIsNone(reader.menu_entry(world(), "signin"))
+        self.assertEqual(reader.menu_entry(frame, "activity"), (200, 400))
+        self.assertIsNone(reader.menu_entry(world(), "activity"))
         duplicate = DailyExtrasReader(task=FakeOcrTask(boxes + [full_box("城中大事", 300, 430)]))
-        self.assertIsNone(duplicate.menu_entry(frame, "signin"))
+        self.assertIsNone(duplicate.menu_entry(frame, "activity"))
         self.assertIsNone(reader.menu_entry(frame, "unknown"))
-        # The old generic guesses could match a different menu entry and
-        # never opened the real sign-in hub.
-        for old_label in ("活动", "活动中心", "十四日推演"):
-            old = DailyExtrasReader(task=FakeOcrTask([full_box(old_label, 200, 400)]))
-            self.assertIsNone(old.menu_entry(frame, "signin"))
+        # The real Esc menu labels the activity hub 城中大事.  Generic 活动 /
+        # 活动中心 / tab guesses are not accepted entry labels.
+        for wrong_label in ("活动", "活动中心", "十四日推演", "开幕签到"):
+            wrong = DailyExtrasReader(task=FakeOcrTask([full_box(wrong_label, 200, 400)]))
+            self.assertIsNone(wrong.menu_entry(frame, "activity"))
+        low = DailyExtrasReader(task=FakeOcrTask([full_box("城中大事", 200, 100)]))
+        self.assertIsNone(low.menu_entry(frame, "activity"))
 
         envelope_menu = menu()
         paste_mail_template(envelope_menu, "../mail_entry_1920x1080.png", 1394, 311)
         self.assertEqual(reader.menu_entry(envelope_menu, "mail"), (942, 218))
         self.assertIsNone(reader.menu_entry(frame, "mail"))
         self.assertIsNone(reader.menu_entry(world(), "mail"))
-
-        # The hub's parent-tab wording is not part of the task contract.
-        entry = DailyExtrasReader(task=FakeOcrTask([full_box("开幕签到", 250, 230)]))
-        self.assertEqual(entry.signin_tab(blank()), (250, 230))
-        outside = DailyExtrasReader(task=FakeOcrTask([full_box("开幕签到", 250, 700)]))
-        self.assertIsNone(outside.signin_tab(blank()))
-        doubled = DailyExtrasReader(task=FakeOcrTask([
-            full_box("城中大事", 150, 200), full_box("开幕签到", 250, 230),
-            full_box("开幕签到", 350, 230),
-        ]))
-        self.assertIsNone(doubled.signin_tab(blank()))
 
     def test_mail_menu_shortcut_rejects_ambiguous_and_non_menu_matches(self):
         frame = menu()
@@ -202,11 +225,11 @@ class TestDailyExtrasRunner(unittest.TestCase):
             elif screen == "got":
                 st["boxes"] = []
                 s.frame = receipt
-            elif screen == "signin_ready":
-                st["boxes"] = signin_boxes()
+            elif screen == "activity_ready":
+                st["boxes"] = activity_boxes()
                 s.frame = pages
-            elif screen == "signin_done":
-                st["boxes"] = signin_boxes(["已领取"] * 7, actions=[])
+            elif screen == "activity_done":
+                st["boxes"] = activity_boxes(["已领取"] * 8)
                 s.frame = pages
             elif screen == "mail_ready":
                 st["boxes"] = []
@@ -216,20 +239,18 @@ class TestDailyExtrasRunner(unittest.TestCase):
                 s.frame = mail_frame("done")
 
         def on_press(s, key):
-            if key != "esc":
-                return
-            if st["screen"] == "world":
-                show(s, "menu")
-            else:
-                show(s, "world")
+            if key == "f1" and st["screen"] == "world":
+                show(s, "activity_ready")
+            elif key == "esc":
+                show(s, "menu" if st["screen"] == "world" else "world")
 
         def on_click(s, x, y):
             if st["screen"] == "menu" and (x, y) == (200, 400):
-                show(s, "signin_ready")
+                show(s, "activity_ready")
             elif st["screen"] == "menu" and (x, y) == (942, 218):
                 show(s, "mail_ready")
-            elif st["screen"] == "signin_ready" and (x, y) == (430, 560):
-                st["return_after_got"] = "signin_done"
+            elif st["screen"] == "activity_ready" and (x, y) == (1116, 382):
+                st["return_after_got"] = "activity_done"
                 show(s, "got")
             elif st["screen"] == "mail_ready" and (x, y) == ready_point:
                 st["return_after_got"] = "mail_done"
@@ -263,11 +284,11 @@ class TestDailyExtrasRunner(unittest.TestCase):
             elif screen == "got":
                 st["boxes"] = []
                 s.frame = receipt
-            elif screen == "signin_ready":
-                st["boxes"] = signin_boxes()
+            elif screen == "activity_ready":
+                st["boxes"] = activity_boxes()
                 s.frame = pages
-            elif screen == "signin_done":
-                st["boxes"] = signin_boxes(["已领取"] * 7, actions=[])
+            elif screen == "activity_done":
+                st["boxes"] = activity_boxes(["已领取"] * 8)
                 s.frame = pages
             elif screen == "mail_ready":
                 st["boxes"] = []
@@ -284,16 +305,18 @@ class TestDailyExtrasRunner(unittest.TestCase):
             st["return_after_got"] = target
 
         def on_press(s, key):
-            if key == "esc":
+            if key == "f1" and st["screen"] == "world":
+                start_loading(s, "activity_ready")
+            elif key == "esc":
                 show(s, "menu" if st["screen"] == "world" else "world")
 
         def on_click(s, x, y):
             if st["screen"] == "menu" and (x, y) == (200, 400):
-                start_loading(s, "signin_ready")
+                start_loading(s, "activity_ready")
             elif st["screen"] == "menu" and (x, y) == (942, 218):
                 start_loading(s, "mail_ready")
-            elif st["screen"] == "signin_ready" and (x, y) == (430, 560):
-                st["return_after_got"] = "signin_done"
+            elif st["screen"] == "activity_ready" and (x, y) == (1116, 382):
+                st["return_after_got"] = "activity_done"
                 show(s, "got")
             elif st["screen"] == "mail_ready" and (x, y) == ready_point:
                 st["return_after_got"] = "mail_done"
@@ -313,18 +336,19 @@ class TestDailyExtrasRunner(unittest.TestCase):
         session.capture = capture_after_loading
         return session, ocr, st, clock
 
-    def test_slow_signin_loading_is_waited_out_without_repeating_or_closing_it(self):
-        session, ocr, st, clock = self.slow_harness("signin_ready")
+    def test_slow_activity_loading_is_waited_out_without_repeating_or_closing_it(self):
+        session, ocr, st, clock = self.slow_harness("activity_ready")
         runner = DailyExtrasRunner(session, reader=DailyExtrasReader(task=ocr),
-                                   stability_timeout=2.0, poll=.5, sections=["signin"],
+                                   stability_timeout=2.0, poll=.5, sections=["activity"],
                                    report_unselected=False, clock=clock,
                                    navigation_timeout=20.0)
         report = runner.run()
         self.assertEqual(report.outcome, "completed", report.reason)
-        self.assertEqual(report.sections, {"signin": "claimed"})
-        self.assertEqual(session.clicks, [(200, 400), (430, 560), (640, 661)])
-        self.assertEqual(session.clicks.count((200, 400)), 1)
-        self.assertEqual(session.keys, ["esc", "esc"])
+        self.assertEqual(report.sections, {"activity": "claimed"})
+        self.assertEqual(session.clicks, [(1116, 382), (640, 661)])
+        self.assertEqual(session.clicks.count((1116, 382)), 1)
+        self.assertEqual(session.keys.count("f1"), 1)
+        self.assertEqual(session.keys[-1], "esc")
         self.assertGreaterEqual(clock(), 5.0)
 
     def test_slow_mail_loading_is_waited_out_without_repeating_or_closing_it(self):
@@ -341,62 +365,72 @@ class TestDailyExtrasRunner(unittest.TestCase):
         self.assertEqual(session.keys, ["esc", "esc"])
         self.assertGreaterEqual(clock(), 5.0)
 
-    def test_full_signin_and_mail_flow_claims_and_confirms_receipts(self):
+    def test_full_activity_and_mail_flow_claims_and_confirms_receipts(self):
         session, ocr, _ = self.full_harness()
         report = DailyExtrasRunner(session, reader=DailyExtrasReader(task=ocr),
                                    stability_timeout=.05, poll=.001,
-                                   sections=["signin", "mail"]).run()
+                                   sections=["activity", "mail"]).run()
         self.assertEqual(report.outcome, "completed", report.reason)
         self.assertTrue(report.claim_confirmed)
         self.assertTrue(report.returned_home)
-        self.assertEqual(report.sections,
-                         {"signin": "claimed", "mail": "claimed", "forecast": "disabled"})
+        self.assertEqual(report.sections, {"activity": "claimed", "mail": "claimed"})
         ready_point = mail_ready_point()
         self.assertEqual(session.clicks,
-                         [(200, 400), (430, 560), (640, 661),
-                          (942, 218), ready_point, (640, 661)])
-        # Leave the hub after sign-in, open the menu for mail, then leave the
-        # mailbox after its receipt; the initial Escape opens the menu.
-        self.assertEqual(session.keys, ["esc", "esc", "esc", "esc"])
+                         [(1116, 382), (640, 661), (942, 218), ready_point, (640, 661)])
+        # The open-world hotkey opens the activity page without Escape.  After
+        # the receipt, one Escape returns home; mail opens via the menu.
+        self.assertEqual(session.keys, ["f1", "esc", "esc", "esc"])
 
-    def test_failed_signin_does_not_stop_mail(self):
+    def test_activity_can_open_from_main_menu_when_world_has_no_hint(self):
         session, ocr, _ = self.full_harness()
+        # Start from the Esc menu, then click 城中大事 once instead of a hotkey.
+        session.press("esc")
+        report = DailyExtrasRunner(session, reader=DailyExtrasReader(task=ocr),
+                                   stability_timeout=.05, poll=.001,
+                                   sections=["activity"], report_unselected=False).run()
+        self.assertEqual(report.outcome, "completed", report.reason)
+        self.assertEqual(report.sections, {"activity": "claimed"})
+        self.assertEqual(session.clicks,
+                         [(200, 400), (1116, 382), (640, 661)])
+        self.assertNotIn("f1", session.keys)
+
+    def test_failed_activity_does_not_stop_mail(self):
+        session, ocr, _ = self.full_harness()
+        # Begin with mail only so a failed activity probe never leaves an
+        # ambiguous page that mail could mistake for its own.  We patch the
+        # activity opener to fail before sending any input.
         runner = DailyExtrasRunner(session, reader=DailyExtrasReader(task=ocr),
                                    stability_timeout=.05, poll=.001,
-                                   sections=["signin", "mail"])
+                                   sections=["activity", "mail"])
 
-        def fail_signin():
-            raise RewardsError("sign-in page was not confirmed")
+        def fail_activity():
+            raise RewardsError("activity page was not confirmed")
 
-        runner._signin = fail_signin
+        runner._activity = fail_activity
         report = runner.run()
         self.assertEqual(report.outcome, "partial")
         self.assertTrue(report.claim_confirmed)
-        self.assertEqual(report.sections,
-                         {"signin": "failed", "mail": "claimed", "forecast": "disabled"})
-        self.assertIn("signin: sign-in page was not confirmed", report.reason)
+        self.assertEqual(report.sections, {"activity": "failed", "mail": "claimed"})
+        self.assertIn("activity: activity page was not confirmed", report.reason)
         self.assertTrue(report.returned_home)
 
-    def test_ambiguous_signin_menu_entry_stops_without_a_claim(self):
+    def test_ambiguous_activity_menu_entry_stops_without_a_claim(self):
         state = {
-            "screen": "world",
+            "screen": "menu",
             "boxes": [full_box("城中大事", 200, 400), full_box("城中大事", 300, 430)],
         }
-        session = FakeSession(world())
-
-        def on_press(s, key):
-            if key == "esc":
-                state["screen"] = "menu" if state["screen"] == "world" else "world"
-                s.frame = menu() if state["screen"] == "menu" else world()
-
-        session.on_press = on_press
+        clock = FakeClock()
+        session = FakeSession(menu())
+        session.sleep = clock.sleep
         report = DailyExtrasRunner(session, reader=DailyExtrasReader(task=StateOcr(state)),
-                                   stability_timeout=.05, poll=.001, sections=["signin"],
-                                   ).run()
+                                   stability_timeout=.05, poll=.001, sections=["activity"],
+                                   clock=clock).run()
         self.assertEqual(report.outcome, "failed")
         self.assertFalse(report.claim_confirmed)
         self.assertIn("not unambiguous", report.reason)
         self.assertEqual(session.clicks, [])
+        self.assertNotIn("f1", session.keys)
+        self.assertTrue(all(key == "esc" for key in session.keys))
 
     def test_interrupted_claim_is_reported_stopped_without_a_receipt(self):
         session, ocr, st = self.full_harness()
@@ -404,17 +438,17 @@ class TestDailyExtrasRunner(unittest.TestCase):
 
         def stop_after_claim(x, y):
             original_click(x, y)
-            if x == 430 and y == 560:
+            if x == 1116 and y == 382:
                 session.stopped_flag = True
 
         session.click = stop_after_claim
         report = DailyExtrasRunner(session, reader=DailyExtrasReader(task=ocr),
-                                   stability_timeout=.05, poll=.001, sections=["signin"],
+                                   stability_timeout=.05, poll=.001, sections=["activity"],
                                    ).run()
         self.assertEqual(report.outcome, "stopped")
         self.assertFalse(report.claim_confirmed)
-        self.assertEqual(report.sections.get("signin"), "stopped")
-        self.assertEqual(session.clicks.count((430, 560)), 1)
+        self.assertEqual(report.sections.get("activity"), "stopped")
+        self.assertEqual(session.clicks.count((1116, 382)), 1)
 
 
 class TestDailyExtrasAggregation(unittest.TestCase):
@@ -440,19 +474,19 @@ class TestDailyExtrasAggregation(unittest.TestCase):
 
     def test_opt_in_defaults_false_validate_bool_and_independent_switches(self):
         task = self.make_task()
-        for key in ("Claim Sign-in Rewards", "Claim Mail Rewards"):
+        for key in ("Claim Activity Rewards", "Claim Mail Rewards"):
             self.assertIs(task.default_config[key], False)
             self.assertIn(key, task.config_description)
             self.assertIsNone(task.validate_config(key, True))
             self.assertIsNotNone(task.validate_config(key, "yes"))
-        task.config.update({"Claim Sign-in Rewards": True, "Claim Mail Rewards": True})
-        self.assertEqual(task._extra_sections(), ["signin", "mail"])
+        task.config.update({"Claim Activity Rewards": True, "Claim Mail Rewards": True})
+        self.assertEqual(task._extra_sections(), ["activity", "mail"])
         # The legacy master was migrated once.  After migration it is inert:
         # the individually visible switches alone decide what runs.
         task.config["Claim Daily Rewards"] = False
-        self.assertEqual(task._extra_sections(), ["signin", "mail"])
+        self.assertEqual(task._extra_sections(), ["activity", "mail"])
         task.config["Claim Mail Rewards"] = False
-        self.assertEqual(task._extra_sections(), ["signin"])
+        self.assertEqual(task._extra_sections(), ["activity"])
         task.config["Claim Daily Rewards"] = True
 
     def test_extras_run_after_rewards_and_aggregate_completion(self):
@@ -496,7 +530,7 @@ class TestDailyExtrasAggregation(unittest.TestCase):
     def test_failed_rewards_do_not_skip_extras(self):
         task = self.make_task()
         task.config["Read Only (No Claim)"] = False
-        task.config["Claim Sign-in Rewards"] = True
+        task.config["Claim Activity Rewards"] = True
         from src.estate import EstateRun
 
         def fake_estate():
@@ -513,7 +547,7 @@ class TestDailyExtrasAggregation(unittest.TestCase):
             sections={"roam": "failed", "pass": "failed", "plan": "failed"},
             reason="roam: Expected page was not confirmed; stopped without input.")
         extras = RewardsReport(outcome="completed", returned_home=True,
-                               claim_confirmed=True, sections={"signin": "claimed"})
+                               claim_confirmed=True, sections={"activity": "claimed"})
         with patch.object(AutoDailyTask.__mro__[1], "run", side_effect=lambda: fake_estate()), \
                 patch("src.tasks.AutoDailyTask.DailyRewardsRunner") as rewards_runner, \
                 patch("src.tasks.AutoDailyTask.DailyExtrasRunner") as extras_runner, \
@@ -523,7 +557,7 @@ class TestDailyExtrasAggregation(unittest.TestCase):
             extras_runner.return_value.run.return_value = extras
             self.assertFalse(task.run())
         extras_runner.assert_called_once()
-        self.assertEqual(extras_runner.call_args.kwargs["sections"], ["signin"])
+        self.assertEqual(extras_runner.call_args.kwargs["sections"], ["activity"])
         saved = self.saved_report()
         self.assertEqual(saved["status"], "failed")
         self.assertEqual([m["module"] for m in saved["modules"]],
@@ -532,11 +566,11 @@ class TestDailyExtrasAggregation(unittest.TestCase):
                          ["completed", "failed", "completed"])
         self.assertEqual(saved["modules"][1]["steps"],
                          {"roam": "failed", "pass": "failed", "plan": "failed"})
-        self.assertEqual(saved["modules"][2]["steps"], {"signin": "completed"})
+        self.assertEqual(saved["modules"][2]["steps"], {"activity": "completed"})
         self.assertIn(
             "Step results: City Estate income=completed; Roam rewards=failed; "
             "Detective Pass rewards=failed; Stage Plan rewards=failed; "
-            "Opening sign-in=completed.",
+            "Activity page claims=completed.",
             saved["message"],
         )
         self.assertNotIn("Skipped remaining daily steps", saved["message"])

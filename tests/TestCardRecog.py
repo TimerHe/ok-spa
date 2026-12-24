@@ -66,6 +66,32 @@ def make_tray_frame(n, raised=(), ranks=None):
     return frame
 
 
+def make_raised_tray_frame(ranks="KQJT9865", raised_index=5):
+    """Build a tray whose raised card keeps its rank at the flat baseline.
+
+    Real frames show the white torn top edge about 19 px above the other cards
+    while the printed corner stays at the flat row and slightly outside its
+    detected left edge.  This is deliberately unlike ``make_tray_frame``, which
+    moves the whole card and glyph together.
+    """
+    frame = np.zeros((1080, 1920, 3), np.uint8)
+    templates = recog.templates()
+    pitch = 110
+    for i, rank in enumerate(ranks):
+        x = 518 + i * pitch
+        raised = i == raised_index
+        y = 790 if raised else 809
+        frame[y:y + 170, x:x + (126 if raised else 110)] = 245
+        if not raised:
+            template = templates[rank][0]
+            frame[y + 6:y + 46, x + 6:x + 42][template > 127] = 0
+        frame[y + 60:y + 95, x + 35:x + 65] = SUIT_BGR["R"]
+        if raised:
+            template = templates[rank][0]
+            frame[815:855, x + 1:x + 37][template > 127] = 0
+    return frame
+
+
 class RecogTemplateTests(unittest.TestCase):
     def test_template_dir_is_resolved_under_repo_assets(self):
         self.assertEqual(Path(recog.TPL).resolve(), EXPECTED_TPL)
@@ -243,6 +269,32 @@ class RecogDetectionTests(unittest.TestCase):
         self.assertEqual([(c["x"], c["y"]) for c in hand], [(455, 890), (565, 890), (675, 830)])
         self.assertEqual([c["selected"] for c in hand], [False, False, True])
         self.assertIsNone(recog.LAST_N[0])
+
+    def test_raised_rank_is_read_at_flat_baseline_not_raised_edge(self):
+        for raised_rank in ("8", "4"):
+            with self.subTest(raised_rank=raised_rank):
+                ranks = "KQJT9" + raised_rank + "65"
+                frame = make_raised_tray_frame(ranks)
+                # The broken crop is really ambiguous on this measured layout;
+                # the fixture must not pass merely because any crop happens to work.
+                l, t = recog.cards(frame)[5]
+                self.assertEqual((l, t), (1068, 790))
+                broken = recog.rank(recog.glyph(frame, l, t), recog.templates(),
+                                    recog._glyph_gray(frame, l, t))
+                self.assertLess(broken[1], .8)
+                recog.LAST_N[0] = None
+                hand = recog.read_hand(frame)
+                self.assertEqual([card["card"] for card in hand],
+                                 [rank + "R" for rank in ranks])
+                self.assertGreaterEqual(hand[5]["rank_conf"], .88)
+                self.assertEqual([i for i, card in enumerate(hand) if card["selected"]], [5])
+                self.assertEqual((hand[5]["x"], hand[5]["y"]), (1123, 880))
+                self.assertIsNone(recog.LAST_N[0])
+
+    def test_raised_glyph_without_a_clear_winner_drops_the_hand(self):
+        frame = make_raised_tray_frame()
+        frame[810:860, 1065:1110] = 245
+        self.assertEqual(recog.read_hand(frame), [])
 
     def test_raised_hand_retries_with_last_unraised_count(self):
         unraised = make_frame([(400, 800, "A", "M"), (510, 800, "T", "S"), (620, 800, "K", "R")])

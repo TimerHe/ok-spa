@@ -4,6 +4,7 @@ import unittest
 from unittest import mock
 
 from src.cardgame import shop
+from src.cardgame.runner import CardGameRunner
 
 
 def ready_lines(count, slots=3):
@@ -44,6 +45,11 @@ class FakeRunner:
             return None
         self.money = expected
         return expected
+
+    def _balance_click(self, x, y, before, expected, *, name, attempts=2):
+        return CardGameRunner._balance_click(
+            self, x, y, before, expected, name=name, attempts=attempts
+        )
 
     def _click(self, x, y, delay=0.0):
         self.clicks.append((x, y, delay))

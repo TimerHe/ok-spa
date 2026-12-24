@@ -49,6 +49,11 @@ ACTIONS: tuple[KeyAction, ...] = (
         "Opens the training panel from the open world.",
     ),
     KeyAction(
+        "activity", "f1", "打开活动", "Open activity",
+        "从大世界打开城中大事活动页的按键；主菜单中仍点击“城中大事”。",
+        "Opens the 城中大事 activity page from the open world; the main menu still uses the 城中大事 button.",
+    ),
+    KeyAction(
         "back", "esc", "返回", "Back",
         "关闭面板或返回上一层的按键，也用于日常领奖和地产离开。",
         "Closes a panel or goes back; also used when leaving daily rewards and the estate.",

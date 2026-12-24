@@ -1,8 +1,9 @@
 import unittest
 from dataclasses import replace
 
-from src.estate import (CITY, ESC, ESTATE, HOME, INCOME, MENU, UNKNOWN, EstateAction,
-                        EstateReading, EstateRun, EstateSession, EstateView, delta)
+from src.estate import (ASSIST, CITY, ESC, ESTATE, HOME, INCOME, MENU, ONE_KEY, REPORT,
+                        UNKNOWN, EstateAction, EstateReading, EstateRun, EstateSession,
+                        EstateView, delta)
 
 
 def read(page, buttons=None, **values):
@@ -84,6 +85,198 @@ class TestEstateRun(unittest.TestCase):
         self.assertTrue(driver.run.succeeded)
         self.assertIn("matching the preview", driver.run.report())
         self.assertTrue(driver.run.report().endswith("Returned to the main screen."))
+
+    def test_verified_claim_opens_assist_report_claims_one_key_and_returns(self):
+        driver = Driver(self, read_only=False)
+        driver.go_to_estate()
+        self.assertIsNone(driver.tick(RECEIPT))
+        self.assertFalse(driver.run.assist_done)
+
+        with_assist = replace(RECEIPT, buttons={ASSIST: (1841, 169)})
+        action = driver.tick(with_assist)
+        self.assertEqual((action.kind, action.target, action.point, action.source),
+                         ("click", ASSIST, (1841, 169), ESTATE))
+        self.assertEqual(driver.run.assist_pending, ASSIST)
+        self.assertEqual(driver.run.expected, REPORT)
+        self.assertEqual(driver.run.outcome, "verified")
+        self.assertTrue(driver.run.confirmed)
+
+        report = read(REPORT, {ONE_KEY: (1219, 988)})
+        self.assertIsNone(driver.tick(report))
+        action = driver.tick(report)
+        self.assertEqual((action.kind, action.target, action.point, action.source),
+                         ("click", ONE_KEY, (1219, 988), REPORT))
+        self.assertEqual(driver.run.assist_pending, ONE_KEY)
+        self.assertEqual(driver.run.expected, ESTATE)
+
+        # The click reset the stability session; the prompt still showing in
+        # the next stable frame must not open the report or click again.
+        self.assertIsNone(driver.tick(with_assist))
+        action = driver.tick(with_assist)
+        self.assertEqual((action.kind, action.target, action.source), ("key", ESC, ESTATE))
+        self.assertTrue(driver.run.assist_done)
+        self.assertIsNone(driver.run.assist_pending)
+        self.assertEqual(sum(a.target == ASSIST for a in driver.actions), 1)
+        self.assertEqual(sum(a.target == ONE_KEY for a in driver.actions), 1)
+
+        driver.return_main()
+        self.assertTrue(driver.run.finished)
+        self.assertTrue(driver.run.succeeded)
+        report_text = driver.run.report()
+        self.assertIn("assist reward was claimable", report_text)
+        self.assertIn("Clicked '一键协助'", report_text)
+
+    def test_assist_prompt_is_not_clicked_before_the_receipt_is_verified(self):
+        driver = Driver(self, read_only=False, step_timeout=10.0)
+        driver.go_to_estate()
+        prompting = replace(READY, buttons={ASSIST: (1841, 169)})
+        for _ in range(130):
+            driver.tick(prompting)
+            if driver.run.finished:
+                break
+        self.assertEqual(driver.run.outcome, "unconfirmed")
+        self.assertFalse(driver.run.assist_done)
+        self.assertFalse(any(a.target == ASSIST for a in driver.actions))
+        self.assertFalse(any(a.target == ONE_KEY for a in driver.actions))
+
+    def test_assist_report_without_a_unique_one_key_button_stops_without_clicking(self):
+        driver = Driver(self, read_only=False)
+        driver.go_to_estate()
+        driver.tick(RECEIPT)
+        driver.tick(replace(RECEIPT, buttons={ASSIST: (1841, 169)}))
+        ambiguous = read(REPORT, {ONE_KEY: None})
+        self.assertIsNone(driver.tick(ambiguous))
+        self.assertIsNone(driver.tick(ambiguous))
+        self.assertTrue(driver.run.finished)
+        self.assertEqual(driver.run.outcome, "no_button")
+        self.assertFalse(driver.run.succeeded)
+        self.assertFalse(any(a.target == ONE_KEY for a in driver.actions))
+        self.assertIn("no click was sent", driver.run.report())
+
+    def test_unreadable_screen_after_the_prompt_click_stops_without_blind_retry(self):
+        driver = Driver(self, read_only=False, loading_timeout=8.0)
+        driver.go_to_estate()
+        driver.tick(RECEIPT)
+        driver.tick(replace(RECEIPT, buttons={ASSIST: (1841, 169)}))
+        for _ in range(150):
+            driver.tick(read(UNKNOWN))
+            if driver.run.finished:
+                break
+        self.assertTrue(driver.run.finished)
+        self.assertEqual(driver.run.outcome, "timeout")
+        self.assertFalse(driver.run.succeeded)
+        self.assertEqual(sum(a.target == ASSIST for a in driver.actions), 1)
+        self.assertFalse(any(a.target == ONE_KEY for a in driver.actions))
+        self.assertEqual(driver.run.assist_pending, ASSIST)
+        self.assertIn("Timed out before the assist report became readable", driver.run.report())
+
+    def test_lost_assist_prompt_click_is_retried_while_the_prompt_still_shows(self):
+        driver = Driver(self, read_only=False, assist_retry_delay=1.0)
+        driver.go_to_estate()
+        driver.tick(RECEIPT)
+        prompt = replace(RECEIPT, buttons={ASSIST: (1841, 169)})
+        first = driver.tick(prompt)
+        self.assertEqual((first.kind, first.target, first.source), ("click", ASSIST, ESTATE))
+        self.assertEqual(driver.run.assist_attempts, 1)
+
+        # The prompt is still on the stable estate page. Do not retry before
+        # the settle delay: the first click may just be slow to take effect.
+        before = len(driver.actions)
+        for _ in range(8):
+            self.assertIsNone(driver.tick(prompt))
+        self.assertEqual(len(driver.actions), before)
+
+        retry = None
+        for _ in range(8):
+            retry = driver.tick(prompt)
+            if retry is not None:
+                break
+        self.assertIsNotNone(retry)
+        self.assertEqual((retry.kind, retry.target, retry.point, retry.source),
+                         ("click", ASSIST, (1841, 169), ESTATE))
+        self.assertEqual(driver.run.assist_attempts, 2)
+        self.assertEqual(driver.run.expected, REPORT)
+
+        report = read(REPORT, {ONE_KEY: (1219, 988)})
+        self.assertIsNone(driver.tick(report))
+        action = driver.tick(report)
+        self.assertEqual((action.kind, action.target, action.source), ("click", ONE_KEY, REPORT))
+        self.assertIn("retrying the click (attempt 2 of 3)", driver.run.report())
+
+    def test_lost_one_key_click_is_retried_while_the_report_stays(self):
+        driver = Driver(self, read_only=False, assist_retry_delay=1.0)
+        driver.go_to_estate()
+        driver.tick(RECEIPT)
+        driver.tick(replace(RECEIPT, buttons={ASSIST: (1841, 169)}))
+        report = read(REPORT, {ONE_KEY: (1219, 988)})
+        driver.tick(report)
+        first = driver.tick(report)
+        self.assertEqual((first.kind, first.target, first.source), ("click", ONE_KEY, REPORT))
+        self.assertEqual(driver.run.assist_attempts, 1)
+
+        before = len(driver.actions)
+        for _ in range(8):
+            self.assertIsNone(driver.tick(report))
+        self.assertEqual(len(driver.actions), before)
+
+        retry = None
+        for _ in range(8):
+            retry = driver.tick(report)
+            if retry is not None:
+                break
+        self.assertIsNotNone(retry)
+        self.assertEqual((retry.kind, retry.target, retry.point, retry.source),
+                         ("click", ONE_KEY, (1219, 988), REPORT))
+        self.assertEqual(driver.run.assist_attempts, 2)
+        self.assertEqual(sum(a.target == ONE_KEY for a in driver.actions), 2)
+
+        back = replace(RECEIPT, buttons={})
+        self.assertIsNone(driver.tick(back))
+        action = driver.tick(back)
+        self.assertEqual((action.kind, action.target, action.source), ("key", ESC, ESTATE))
+        self.assertTrue(driver.run.assist_done)
+        self.assertIsNone(driver.run.assist_pending)
+
+    def test_assist_click_that_keeps_failing_stops_after_three_attempts(self):
+        driver = Driver(self, read_only=False, assist_retry_delay=1.0)
+        driver.go_to_estate()
+        driver.tick(RECEIPT)
+        prompt = replace(RECEIPT, buttons={ASSIST: (1841, 169)})
+        driver.tick(prompt)
+        for _ in range(100):
+            driver.tick(prompt)
+            if driver.run.finished:
+                break
+        self.assertTrue(driver.run.finished)
+        self.assertEqual(driver.run.outcome, "assist_click_failed")
+        self.assertFalse(driver.run.succeeded)
+        self.assertEqual(sum(a.target == ASSIST for a in driver.actions), 3)
+        self.assertFalse(any(a.target == ONE_KEY for a in driver.actions))
+        self.assertEqual(driver.run.assist_attempts, 3)
+        self.assertEqual(driver.run.assist_pending, ASSIST)
+        self.assertIn("retrying the click (attempt 3 of 3)", driver.run.report())
+        self.assertIn(f"'{ASSIST}' was still shown after 3 click attempts",
+                      driver.run.report())
+
+    def test_one_key_click_that_keeps_failing_stops_after_three_attempts(self):
+        driver = Driver(self, read_only=False, assist_retry_delay=1.0)
+        driver.go_to_estate()
+        driver.tick(RECEIPT)
+        driver.tick(replace(RECEIPT, buttons={ASSIST: (1841, 169)}))
+        report = read(REPORT, {ONE_KEY: (1219, 988)})
+        driver.tick(report)
+        driver.tick(report)
+        for _ in range(100):
+            driver.tick(report)
+            if driver.run.finished:
+                break
+        self.assertTrue(driver.run.finished)
+        self.assertEqual(driver.run.outcome, "assist_click_failed")
+        self.assertFalse(driver.run.succeeded)
+        self.assertEqual(sum(a.target == ONE_KEY for a in driver.actions), 3)
+        self.assertEqual(driver.run.assist_pending, ONE_KEY)
+        self.assertFalse(driver.run.assist_done)
+        self.assertIn(f"'{ONE_KEY}' was still shown after 3 click attempts", driver.run.report())
 
     def test_stable_feed_requires_unchanged_frames_and_sane_cooldown(self):
         driver = Driver(self, read_only=False, step_timeout=30.0)

@@ -233,13 +233,13 @@ class TestTaskUiI18n(unittest.TestCase):
         source = (
             "Step results: City Estate income=completed; Roam rewards=failed; "
             "Detective Pass rewards=completed; Stage Plan rewards=blocked; "
-            "Opening sign-in=skipped; Mail claim-all=stopped; Auto Training=partial."
+            "Activity page claims=skipped; Mail claim-all=stopped; Auto Training=partial."
         )
         self.assertEqual(
             localize_task_text(source),
             "步骤结果：城市地产收益=已完成；城中漫游奖励=失败；"
             "侦探行令 · 纪事与行录=已完成；阶段计划奖励=已阻止；"
-            "开幕签到=已跳过；邮件一键领取=已停止；自动历练=部分完成。",
+            "活动页领取=已跳过；邮件一键领取=已停止；自动历练=部分完成。",
         )
         # Unknown titles or states are passed through unchanged.
         self.assertEqual(

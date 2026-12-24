@@ -8,7 +8,10 @@ from src.combat_input import (
     combat_input,
     drain_interrupt_presses,
     host_left_button_down,
+    mouse_hold_state,
+    refresh_mouse_hold,
     send_lock_click,
+    supports_mouse_hold_state,
     supports_stationary_click,
 )
 from src.diagnostic_log import record_diagnostic
@@ -191,8 +194,9 @@ class AutoBattleTask(FreshFrameMixin, ForegroundGuard, GameTriggerTask):
             self._cancel_grace_timer_locked()
             if not self._holding_attack:
                 return
+            interaction = self._interaction()
             try:
-                self.mouse_up(key="left")
+                released = self.mouse_up(key="left")
             except Exception as exc:
                 record_diagnostic(
                     self, "attack_hold", action="release",
@@ -200,32 +204,96 @@ class AutoBattleTask(FreshFrameMixin, ForegroundGuard, GameTriggerTask):
                     error_type=type(exc).__name__, error=str(exc),
                 )
                 logger.exception("failed to release attack button")
+                # A backend that keeps a failed release owned must be retried;
+                # forgetting our flag here would orphan that real/posted hold.
+                return
             else:
+                # BaseTask.mouse_up discards the backend's return value.  For a
+                # backend that can attest ownership, the ledger is the result.
+                still_owned = (
+                    supports_mouse_hold_state(interaction)
+                    and mouse_hold_state(interaction, "left") is not None
+                )
                 record_diagnostic(
                     self, "attack_hold", action="release",
-                    result="ok", reason=reason,
+                    result="failed" if released is False or still_owned else "ok",
+                    reason=reason,
                 )
-            finally:
-                self._holding_attack = False
+                if released is False or still_owned:
+                    return
+            self._holding_attack = False
 
     def _hold_attack(self, reason="combat_hud"):
         with self._state_lock:
             if not self._holding_attack:
-                self.mouse_down(key="left")
+                interaction = self._interaction()
+                try:
+                    pressed = self.mouse_down(key="left")
+                except Exception as exc:
+                    record_diagnostic(
+                        self, "attack_hold", action="press", result="error",
+                        reason=reason, error_type=type(exc).__name__, error=str(exc),
+                    )
+                    logger.exception("failed to hold attack button")
+                    return
+                if pressed is False:
+                    record_diagnostic(
+                        self, "attack_hold", action="press",
+                        result="failed", reason=reason,
+                    )
+                    return
+                # ok-script's BaseTask wrappers return None even when
+                # CursorSyncBackground refused the press.  Its ownership
+                # attestation is therefore the authoritative result for this
+                # backend; legacy backends keep the existing contract.
+                state_supported = supports_mouse_hold_state(interaction)
+                state = (
+                    mouse_hold_state(interaction, "left")
+                    if state_supported else None
+                )
+                if state_supported and state is None:
+                    record_diagnostic(
+                        self, "attack_hold", action="press",
+                        result="failed", reason=reason,
+                    )
+                    return
                 self._holding_attack = True
                 if self._uses_host_pointer():
                     # Our own lock click / prompt input must not be mistaken
                     # for a manual dodge or resolve on the next poll.
                     clear_interrupt_presses()
+                if state is not None and not getattr(state, "current", False):
+                    # The route changed between our press and recording it.
+                    # The backend owns the button, so ask it to lift that hold;
+                    # a failed lift keeps _holding_attack set for the next frame.
+                    record_diagnostic(
+                        self, "attack_hold", action="route_lost",
+                        result="stale", reason=reason,
+                        mode=getattr(state, "mode", "unknown"),
+                    )
+                    self._release_attack("route_changed_during_press")
+                    return
                 record_diagnostic(
                     self, "attack_hold", action="press",
                     result="ok", reason=reason,
                 )
 
+    def _interaction(self):
+        return getattr(getattr(self, "executor", None), "interaction", None)
+
+    def _refresh_background_attack(self):
+        """Re-post a background hold after a fresh HUD; the backend bounds it."""
+        if not refresh_mouse_hold(self._interaction(), "left"):
+            return False
+        record_diagnostic(
+            self, "attack_hold", action="refresh", result="posted",
+            reason="combat_hud",
+        )
+        return True
+
     def _uses_host_pointer(self):
         """Whether the hold is real OS input whose state can be probed."""
-        interaction = getattr(getattr(self, "executor", None), "interaction", None)
-        return supports_stationary_click(interaction)
+        return supports_stationary_click(self._interaction())
 
     def _attack_hold_lost(self):
         """Why a hold the task still tracks is gone, or None if it is intact.
@@ -236,6 +304,16 @@ class AutoBattleTask(FreshFrameMixin, ForegroundGuard, GameTriggerTask):
         release paths, so without this probe the hold stays "held" forever
         until a prompt response happens to release and resume it.
         """
+        interaction = self._interaction()
+        if supports_mouse_hold_state(interaction):
+            state = mouse_hold_state(interaction, "left")
+            if state is not None and not getattr(state, "current", False):
+                # CursorSyncBackground sends real holds when the game is in
+                # front and posted holds otherwise.  A foreground switch (or a
+                # rebound target window) changes that route; the button may
+                # still be physically/message held, but the game has dropped
+                # the combo.  The caller releases and re-presses on this frame.
+                return str(getattr(state, "mode", "backend")) + "_route_stale"
         if not self._uses_host_pointer():
             return None
         down = host_left_button_down()
@@ -375,6 +453,8 @@ class AutoBattleTask(FreshFrameMixin, ForegroundGuard, GameTriggerTask):
             if not continuing_session:
                 locked_now = self._try_lock_target(frame)
             self._hold_attack("combat_hud")
+        else:
+            self._refresh_background_attack()
         self.info_set("State", "Attacking")
         self._record_state(
             "attacking_hud", interval=2.0,

@@ -273,20 +273,20 @@ class TestDailyExtrasLedger(_LedgerCase):
                                    ledger=self.ledger)
         return runner.run(), session
 
-    def test_signin_claim_goes_through_the_ledger_and_settles_on_receipt(self):
-        report, session = self._run_extras(["signin"])
+    def test_activity_claim_goes_through_the_ledger_and_settles_on_receipt(self):
+        report, session = self._run_extras(["activity"])
         self.assertEqual(report.outcome, "completed", report.reason)
-        self.assertEqual(report.sections, {"signin": "claimed"})
-        self.assertEqual(session.clicks.count((430, 560)), 1)
+        self.assertEqual(report.sections, {"activity": "claimed"})
+        self.assertEqual(session.clicks.count((1116, 382)), 1)
         snapshot = self.ledger.snapshot()
         self.assertEqual(snapshot.pending, ())
         self.assertEqual(len(snapshot.archives), 1)
         archived = snapshot.archives[0]
-        self.assertEqual(archived["kind"], "daily_signin")
-        self.assertEqual(archived["group"], "daily_signin")
+        self.assertEqual(archived["kind"], "daily_activity")
+        self.assertEqual(archived["group"], "daily_activity")
         self.assertEqual(archived["task"], "AutoDailyTask")
         self.assertEqual(archived["resolution"], "confirmed")
-        self.assertEqual(archived["detail"]["label"], "开幕签到 daily reward")
+        self.assertEqual(archived["detail"]["label"], "活动页待领取")
 
     def test_mail_claim_goes_through_the_ledger_and_settles_on_receipt(self):
         report, session = self._run_extras(["mail"])
@@ -297,11 +297,11 @@ class TestDailyExtrasLedger(_LedgerCase):
         self.assertEqual(archived["group"], "daily_mail")
         self.assertEqual(archived["resolution"], "confirmed")
 
-    def test_pending_signin_blocks_signin_but_not_mail(self):
-        record = self.park("daily_signin")
-        report, session = self._run_extras(["signin"])
+    def test_pending_activity_blocks_activity_but_not_mail(self):
+        record = self.park("daily_activity")
+        report, session = self._run_extras(["activity"])
         self.assertEqual(report.outcome, "blocked")
-        self.assertEqual(report.sections, {"signin": "blocked"})
+        self.assertEqual(report.sections, {"activity": "blocked"})
         self.assertEqual(session.clicks, [])
         self.assertEqual(session.keys, [])
         self.assertIn(record["id"], report.reason)
@@ -312,33 +312,33 @@ class TestDailyExtrasLedger(_LedgerCase):
         self.assertEqual([r["id"] for r in snapshot.pending], [record["id"]])
         self.assertEqual([r["kind"] for r in snapshot.archives], ["daily_mail"])
 
-    def test_pending_mail_blocks_mail_but_not_signin(self):
+    def test_pending_mail_blocks_mail_but_not_activity(self):
         self.park("daily_mail")
         report, session = self._run_extras(["mail"])
         self.assertEqual(report.outcome, "blocked")
         self.assertEqual(report.sections, {"mail": "blocked"})
         self.assertEqual(session.clicks, [])
-        signin_report, _ = self._run_extras(["signin"])
-        self.assertEqual(signin_report.outcome, "completed", signin_report.reason)
+        activity_report, _ = self._run_extras(["activity"])
+        self.assertEqual(activity_report.outcome, "completed", activity_report.reason)
 
-    def test_signin_click_failure_leaves_a_pending_record_and_the_next_run_blocks(self):
+    def test_activity_click_failure_leaves_a_pending_record_and_the_next_run_blocks(self):
         def make_boom(original):
             def on_click(s, x, y):
-                if (x, y) == (430, 560):
+                if (x, y) == (1116, 382):
                     raise RuntimeError("input device lost")
                 return original(s, x, y)
             return on_click
 
-        report, session = self._run_extras(["signin"], on_click=make_boom)
-        self.assertEqual(report.sections, {"signin": "failed"})
+        report, session = self._run_extras(["activity"], on_click=make_boom)
+        self.assertEqual(report.sections, {"activity": "failed"})
         self.assertFalse(report.claim_confirmed)
         pending = self.ledger.snapshot().pending
         self.assertEqual(len(pending), 1)
-        self.assertEqual(pending[0]["kind"], "daily_signin")
+        self.assertEqual(pending[0]["kind"], "daily_activity")
         self.assertEqual(pending[0]["phase"], "dispatched")
         self.assertIn("待核记录", "\n".join(report.notes))
 
-        second, second_session = self._run_extras(["signin"])
+        second, second_session = self._run_extras(["activity"])
         self.assertEqual(second.outcome, "blocked")
         self.assertEqual(second_session.clicks, [])
         self.assertEqual(len(self.ledger.snapshot().pending), 1)
@@ -350,7 +350,7 @@ class TestGiftGroupIsolation(_LedgerCase):
         snapshot = self.ledger.snapshot()
         self.assertEqual([r["id"] for r in snapshot.blocking_for(GIFT_GROUP)], [record["id"]])
         self.assertTrue(snapshot.blocked_for(GIFT_GROUP))
-        for kind in ("daily_roam", "daily_pass", "daily_plan", "daily_signin", "daily_mail",
+        for kind in ("daily_roam", "daily_pass", "daily_plan", "daily_activity", "daily_mail",
                      "coffee", "training", "red_vine"):
             self.assertEqual(snapshot.blocking_for(kind), (), kind)
             self.assertFalse(snapshot.blocked_for(kind), kind)
@@ -371,9 +371,8 @@ class TestDailyReviewLabels(unittest.TestCase):
             "daily_roam": ("日常漫游领奖", "自动日常（城中漫游）"),
             "daily_pass": ("日常行令领奖", "自动日常（侦探行令）"),
             "daily_plan": ("日常阶段礼领奖", "自动日常（阶段计划）"),
-            "daily_signin": ("日常开幕签到领奖", "自动日常（开幕签到）"),
+            "daily_activity": ("日常活动页领奖", "自动日常（活动页）"),
             "daily_mail": ("日常邮件领取", "自动日常（邮件）"),
-            "fourteen_day_forecast": ("日常十四日推演领奖", "自动日常（十四日推演）"),
         }
         known = set(DailyRewardsRunner.CLAIM_KINDS.values()) | set(DailyExtrasRunner.CLAIM_KINDS.values())
         self.assertEqual(known, set(expected))

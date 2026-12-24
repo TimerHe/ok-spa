@@ -121,7 +121,7 @@ class TestOkSpaTasks(TaskTestCase):
 
     def test_target_config(self):
         # 辅助战斗和需要切换界面的鼠标点击依赖真实前台输入，默认仍是
-        # Pynput/PyDirect；第三项是按 Els 方案移植的光标同步后台点击
+        # Pynput/PyDirect；第三项是光标同步后台点击
         # （CursorSyncBackground），需要用户显式选择，不改变默认行为。
         interactions = config['windows']['interaction']
         self.assertEqual(interactions[:2], ['Pynput', 'PyDirect'])
@@ -524,6 +524,7 @@ class TestOkSpaTasks(TaskTestCase):
             "combat_16x9_locked_a.png", "combat_16x9_locked_b.png",
             "combat_16x9_resolve_a.png", "combat_16x9_dodge_a.png",
             "combat_16x9_dodge_b.png", "combat_16x9_pending_resolve.png",
+            "combat_16x9_compact_legend.png",
         ):
             with self.subTest(name=name):
                 task._holding_attack = False
@@ -1141,8 +1142,130 @@ class TestOkSpaTasks(TaskTestCase):
         with patch.object(task, "_uses_host_pointer", return_value=True), \
                 patch("src.tasks.AutoBattleTask.host_left_button_down", return_value=True), \
                 patch("src.tasks.AutoBattleTask.drain_interrupt_presses",
-                      return_value=("shift",)):
+                    return_value=("shift",)):
             self.assertEqual(task._attack_hold_lost(), "foreign_shift")
+
+    def test_auto_battle_represses_after_the_backend_route_becomes_stale(self):
+        task = self.battle_task
+        hud = SimpleNamespace(confidence=0.93)
+        frame = np.zeros((1440, 2304, 3), dtype=np.uint8)
+        route = {"current": True}
+        ownership = {"held": False}
+        fake = SimpleNamespace(
+            mouse_hold_state=lambda _key: (
+                SimpleNamespace(current=route["current"], mode="real")
+                if ownership["held"] else None
+            ),
+        )
+
+        def down(**_kwargs):
+            ownership["held"] = True
+            route["current"] = True
+            # BaseTask.mouse_down swallows the backend's boolean.
+            return None
+
+        def up(**_kwargs):
+            ownership["held"] = False
+            route["current"] = False
+            return None
+
+        with patch.object(task, "_interaction", return_value=fake), \
+                patch.object(task, "_uses_host_pointer", return_value=False), \
+                patch.object(task, "_is_foreground", return_value=True), \
+                patch.object(AutoBattleTask, "frame", new_callable=PropertyMock,
+                             return_value=frame), \
+                patch("src.tasks.AutoBattleTask.find_combat_hud", return_value=hud), \
+                patch("src.tasks.AutoBattleTask.find_locked_marker",
+                      return_value=SimpleNamespace(confidence=0.99)), \
+                patch("src.tasks.AutoBattleTask.record_diagnostic") as diagnostic, \
+                patch.object(task, "mouse_down", side_effect=down) as mouse_down, \
+                patch.object(task, "mouse_up", side_effect=up) as mouse_up:
+            self.assertTrue(task.run())
+            self.assertEqual((mouse_down.call_count, mouse_up.call_count), (1, 0))
+            # The backend saw a foreground route change.  Its state is still
+            # owned, but the hold sent on the old route no longer reaches the
+            # game.  The task must lift it and press again inside this same
+            # fresh-HUD tick, without waiting for a parry or a timeout.
+            route["current"] = False
+            self.assertTrue(task.run())
+            self.assertEqual((mouse_down.call_count, mouse_up.call_count), (2, 1))
+            self.assertTrue(task._holding_attack)
+            self.assertEqual(task.info_get("State"), "Attacking")
+            self.assertTrue(task.run())
+            self.assertEqual((mouse_down.call_count, mouse_up.call_count), (2, 1))
+        self.assertEqual(self._lost_events(diagnostic), [
+            {"action": "lost", "result": "ok", "reason": "real_route_stale"},
+        ])
+
+    def test_auto_battle_refreshes_posted_hold_only_on_a_followup_hud(self):
+        task = self.battle_task
+        hud = SimpleNamespace(confidence=0.93)
+        frame = np.zeros((1440, 2304, 3), dtype=np.uint8)
+        fake = SimpleNamespace(
+            mouse_hold_state=lambda _key: SimpleNamespace(current=True, mode="posted"),
+            refresh_mouse_hold=Mock(return_value=True),
+        )
+        with patch.object(task, "_interaction", return_value=fake), \
+                patch.object(task, "_uses_host_pointer", return_value=False), \
+                patch.object(task, "_is_foreground", return_value=True), \
+                patch.object(AutoBattleTask, "frame", new_callable=PropertyMock,
+                             return_value=frame), \
+                patch("src.tasks.AutoBattleTask.find_combat_hud",
+                      return_value=hud) as find_hud, \
+                patch("src.tasks.AutoBattleTask.find_locked_marker",
+                      return_value=SimpleNamespace(confidence=0.99)), \
+                patch("src.tasks.AutoBattleTask.record_diagnostic"), \
+                patch.object(task, "mouse_down", return_value=None) as mouse_down, \
+                patch.object(task, "mouse_up") as mouse_up:
+            self.assertTrue(task.run())
+            self.assertEqual(mouse_down.call_count, 1)
+
+            # A later fresh HUD frame confirms the hold is still wanted.  A
+            # background delivery has no receipt, so retry at most on those
+            # confirmations; never on a missing frame in the grace period.
+            self.assertTrue(task.run())
+            fake.refresh_mouse_hold.assert_called_once_with("left")
+            self.assertEqual(mouse_down.call_count, 1)
+            find_hud.return_value = None
+            self.assertTrue(task.run())
+            self.assertEqual(fake.refresh_mouse_hold.call_count, 1)
+            self.assertEqual(mouse_up.call_count, 0)
+            self.assertTrue(task._holding_attack)
+
+    def test_auto_battle_does_not_take_ownership_when_the_press_is_refused(self):
+        task = self.battle_task
+        hud = SimpleNamespace(confidence=0.93)
+        frame = np.zeros((1440, 2304, 3), dtype=np.uint8)
+        fake = SimpleNamespace(mouse_hold_state=lambda _key: None)
+        with patch.object(task, "_interaction", return_value=fake), \
+                patch.object(task, "_uses_host_pointer", return_value=False), \
+                patch.object(task, "_is_foreground", return_value=True), \
+                patch.object(AutoBattleTask, "frame", new_callable=PropertyMock,
+                             return_value=frame), \
+                patch("src.tasks.AutoBattleTask.find_combat_hud", return_value=hud), \
+                patch("src.tasks.AutoBattleTask.find_locked_marker",
+                      return_value=SimpleNamespace(confidence=0.99)), \
+                patch("src.tasks.AutoBattleTask.record_diagnostic"), \
+                patch.object(task, "mouse_down", return_value=None) as mouse_down, \
+                patch.object(task, "mouse_up") as mouse_up:
+            self.assertFalse(task.run())
+            self.assertEqual(mouse_down.call_count, 1)
+            mouse_up.assert_not_called()
+            self.assertFalse(task._holding_attack)
+
+    def test_auto_battle_keeps_ownership_when_wrapped_release_still_holds(self):
+        task = self.battle_task
+        task._holding_attack = True
+        fake = SimpleNamespace(
+            mouse_hold_state=lambda _key: SimpleNamespace(current=False, mode="real"),
+        )
+        with patch.object(task, "_interaction", return_value=fake), \
+                patch.object(task, "mouse_up", return_value=None) as mouse_up, \
+                patch("src.tasks.AutoBattleTask.record_diagnostic") as diagnostic:
+            task._release_attack("test_release")
+        mouse_up.assert_called_once_with(key="left")
+        self.assertTrue(task._holding_attack)
+        self.assertEqual(diagnostic.call_args.kwargs["result"], "failed")
 
     def test_auto_battle_hold_probe_is_ignored_for_non_host_backends(self):
         task = self.battle_task

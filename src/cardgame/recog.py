@@ -135,8 +135,8 @@ def suit(a, l, t):
 
     # Some in-game suit icons (notably the green feather) have saturation
     # around 70, below the strict mask above.  Use the chromatic-leading mask
-    # from the upstream ok-sp recogniser as a fallback; it rejects the neutral
-    # card background without accepting low-saturation noise as a suit.
+    # as a fallback; it rejects the neutral card background without accepting
+    # low-saturation noise as a suit.
     area = reg.astype(np.int16)
     b, g, r = cv2.split(area)
     counts = sorted((int(mask.sum()), name) for mask, name in (
@@ -294,6 +294,38 @@ def rank(gl, tpls, gray=None):
     return best, round(score, 2)
 
 
+_RAISED_RANK_ACCEPT = 0.88
+_RAISED_RANK_MARGIN = 0.10
+
+
+def _rank_raised(a, l, base, tpls):
+    """Read a raised card's rank, whose glyph stays near the flat row.
+
+    The white top edge of a raised card moves up, while its printed corner can
+    remain at roughly the same height in the frame.  Cropping relative to the
+    moved edge therefore cuts the bottom off the glyph.  Try a small window of
+    corner positions around the flat row (and slightly left of the detected
+    edge); accept only a strong, separated rank found across that window.
+    """
+    best = {}
+    for dx in range(-8, 1):
+        for top in range(base - 8, base + 5):
+            g = glyph(a, l + dx, top)
+            if g.shape != GLYPH:
+                continue
+            r, score = rank(g, tpls, _glyph_gray(a, l + dx, top))
+            if score > best.get(r, 0.0):
+                best[r] = score
+    ordered = sorted(best.items(), key=lambda kv: -kv[1])
+    if not ordered:
+        return "?", 0.0
+    r, score = ordered[0]
+    second = ordered[1][1] if len(ordered) > 1 else 0.0
+    if score >= _RAISED_RANK_ACCEPT and score - second >= _RAISED_RANK_MARGIN:
+        return r, score
+    return "?", 0.0
+
+
 def _check_raised(a, band, layout, at):
     """Reject false tops on bright scenery only when the normal row is unambiguous."""
     if len(layout) < 5:
@@ -381,11 +413,14 @@ def read_hand(a):
         base = max(t for l, t in cs) if cs else 0
     for l, t in cs:
         r, rs = at(l, t)
+        selected = bool(base - t > 15)
+        if selected and rs < .8:
+            r, rs = _rank_raised(a, l, base, tpls)
         if r == "?":
             return []  # drop the whole hand, never a guessed or partial one
         s, ss = suit(a, l, t)
         res.append(dict(card=r + s, rank_conf=rs, suit_conf=ss, x=l + CW // 2, y=t + 90,
-                        selected=bool(base - t > 15)))
+                        selected=selected))
     return res
 
 

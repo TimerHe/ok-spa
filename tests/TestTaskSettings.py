@@ -43,7 +43,7 @@ class TestTaskSettingsPanel(unittest.TestCase):
         self.assertEqual(
             public_keys,
             visible_keys | {training_options.FOLLOW_GOAL}
-            | set(training_options.SUPPORTED_CATEGORIES),
+            | set(training_options.PICKER_CATEGORIES),
         )
         self.assertEqual(options.category_combo.count(), len(training_options.TRAINING_DUNGEON_CATEGORIES))
 

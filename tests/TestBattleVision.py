@@ -300,6 +300,29 @@ class TestBattleVision(unittest.TestCase):
         self.assertGreater(small_hud.confidence, 0.55)
         self.assertEqual((small_hud.frame_width, small_hud.frame_height), (1280, 720))
 
+    def test_combat_hud_accepts_compact_legend_between_resolve_prompts(self):
+        # Real 1920x1080 capture after a guard, while no resolve prompt is
+        # visible.  The game collapses the right-hand legend from four rows to
+        # three: the top rows move down 50 canvas pixels and the resolve row
+        # disappears, while the bottom dodge row stays at its original position.
+        # The full template formerly scored only 0.33, so AutoBattle released
+        # its hold and never resumed between prompts.
+        frame = _read("combat_16x9_compact_legend.png")
+        hud = find_combat_hud(frame)
+        self.assertIsNotNone(hud)
+        self.assertGreater(hud.confidence, 0.85)
+        scores = dict(hud.scores)
+        self.assertGreater(scores["legend"], 0.85)
+        self.assertGreater(scores["status"], 0.90)
+        self.assertEqual(hud.preprocess, "normal")
+        self.assertEqual((hud.frame_width, hud.frame_height), (1920, 1080))
+
+        small = cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_AREA)
+        small_hud = find_combat_hud(small)
+        self.assertIsNotNone(small_hud)
+        self.assertGreater(small_hud.confidence, 0.75)
+        self.assertEqual((small_hud.frame_width, small_hud.frame_height), (1280, 720))
+
     def test_combat_hud_survives_720p_downscale_and_legacy_16x10(self):
         for name in (
             "combat_16x9_locked_a.png",

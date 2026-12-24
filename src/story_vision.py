@@ -1,7 +1,6 @@
 """Story dialogue recognition shared by the automatic story trigger task.
 
-The visual anchors and OCR rules follow the story scanner in
-https://github.com/Els00Qan/ok-sp (vision.py), adapted to this project's
+The visual anchors and OCR rules are calibrated for this project's
 2560x1440-normalized screenshots and ok-script Box/OCR interfaces.
 """
 

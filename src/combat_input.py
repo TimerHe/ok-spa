@@ -140,6 +140,47 @@ def supports_stationary_click(interaction):
     return is_foreground_interaction(interaction)
 
 
+def supports_mouse_hold_state(interaction):
+    """Whether the backend can attest which route currently owns a held button."""
+    return callable(getattr(interaction, "mouse_hold_state", None))
+
+
+def mouse_hold_state(interaction, key="left"):
+    """Read the backend's route attestation, or None when it cannot provide one.
+
+    A backend which supports attestation returns None for a button it no longer
+    owns.  Exceptions are treated as "unknown" so a read-only route probe never
+    makes a still-valid hold look released; callers can distinguish unsupported
+    backends with :func:`supports_mouse_hold_state`.
+    """
+    query = getattr(interaction, "mouse_hold_state", None)
+    if not callable(query):
+        return None
+    try:
+        return query(str(key).strip().lower())
+    except Exception:
+        logger.debug("mouse hold route probe failed", exc_info=True)
+        return None
+
+
+def refresh_mouse_hold(interaction, key="left"):
+    """Ask the backend to re-post an owned background hold on a fresh frame.
+
+    A backend without this optional capability keeps the old single-post
+    behaviour.  A refusal, throttled call or exhausted retry budget all return
+    False; the caller still owns the hold and releases it through its normal
+    path.  The backend enforces route, input ownership and retry limits.
+    """
+    refresh = getattr(interaction, "refresh_mouse_hold", None)
+    if not callable(refresh):
+        return False
+    try:
+        return bool(refresh(str(key).strip().lower()))
+    except Exception:
+        logger.debug("mouse hold refresh failed", exc_info=True)
+        return False
+
+
 # GetAsyncKeyState virtual-key codes for controls that break a held combo.
 # Right-click is Resolve and Shift is Dodge: a manual press of either makes
 # the game drop the combo even though our left button is still physically

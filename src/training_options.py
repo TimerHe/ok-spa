@@ -60,6 +60,9 @@ SUPPORTED_CATEGORIES = tuple(
     group for group, names in TRAINING_GROUPS.items()
     if names and all(name in TRAINING_DUNGEON_OPTIONS for name in names)
 )
+# Older settings pages and the daily overview import this name for every
+# selectable category; every listed category is runnable now.
+PICKER_CATEGORIES = SUPPORTED_CATEGORIES
 TRAINING_DUNGEON_CATEGORIES = (NOT_SELECTED,) + SUPPORTED_CATEGORIES + (FOLLOW_GOAL,)
 # The parent row first, then every child row that can appear beneath it.
 SELECTION_KEYS = (TRAINING_DUNGEON_CATEGORY, FOLLOW_GOAL) + SUPPORTED_CATEGORIES

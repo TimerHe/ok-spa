@@ -1,4 +1,4 @@
-"""Offline tests for Els-style foreground fallback during background navigation.
+"""Offline tests for foreground fallback during background navigation.
 
 The real cursor, keyboard and Win32 modules are replaced with fakes so these
 tests never touch the desktop or send input to a real game.

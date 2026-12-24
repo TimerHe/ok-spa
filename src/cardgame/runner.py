@@ -57,6 +57,7 @@ try:  # imported as ``cardgame.runner`` / ``src.cardgame.runner``
         _btn,
         _campaign_page,
         _continue_prompt,
+        _ocr_signature,
         _text,
         check_action,
         confident,
@@ -92,6 +93,7 @@ except ImportError:  # pragma: no cover - direct script-style import
         _btn,
         _campaign_page,
         _continue_prompt,
+        _ocr_signature,
         _text,
         check_action,
         confident,
@@ -132,6 +134,8 @@ _SELECT_CONFIRM = 0.09
 _SELECT_CLICK_SETTLE = 0.06
 _BALANCE_READ_DELAY = 0.3
 _BALANCE_POLL_DELAYS = (0.25, 0.3, 0.35, 0.45, 0.55, 0.7, 0.9, 1.0)
+# 胜利结算返回角色页后，按钮会先出现但短暂不接受点击；只延后再次挑战。
+_POST_WIN_CHALLENGE_DELAY = 1.0
 
 
 def _contains_any(message, words):
@@ -325,6 +329,65 @@ class CardGameRunner:
         self._click_count += 1
         return self.session.click(float(x), float(y), delay=float(delay))
 
+    def _click_verified(
+        self,
+        x,
+        y,
+        verify,
+        *,
+        name,
+        timeout,
+        delay=0.2,
+        poll=_CLICK_POLL,
+        attempts=2,
+        before=None,
+        confirm_reads=1,
+        click=None,
+    ):
+        """Click and verify the expected OCR state; retry only if nothing moved.
+
+        ``verify`` is a pure predicate over one OCR result. A changed screen
+        that does not satisfy it is an ambiguous transition and is never
+        clicked again. Two consecutive changed reads are required to count as
+        a real transition so a single noisy OCR frame cannot suppress a retry.
+        """
+        baseline = _ocr_signature(before if before is not None else self._look())
+        lines = []
+        for attempt in range(max(1, attempts)):
+            if attempt:
+                self._log(f"{name}点击后画面未变化，重试点击（第{attempt + 1}次）")
+            if click is not None:
+                click()
+            else:
+                self._click(x, y, delay)
+            deadline = self.session.now() + float(timeout)
+            confirm = 0
+            changed = 0
+            moved = False
+            while True:
+                self._sleep(poll)
+                lines = self._look()
+                if _ocr_signature(lines) == baseline:
+                    changed = 0
+                else:
+                    changed += 1
+                    if changed >= 2:
+                        moved = True
+                if verify(lines):
+                    confirm += 1
+                    if confirm >= confirm_reads:
+                        self._next_lines = lines
+                        return True, lines
+                else:
+                    confirm = 0
+                if self.session.now() >= deadline:
+                    break
+            self._next_lines = lines
+            if moved:
+                self._log(f"{name}点击后画面已变化但未到预期状态，停止重试")
+                return False, lines
+        return False, lines
+
     def _screen(self):
         frame = self.session.screen()
         if (
@@ -452,6 +515,25 @@ class CardGameRunner:
             self._sleep(delay)
             balance = self._money()
         return balance
+
+    def _balance_click(self, x, y, before, expected, *, name, attempts=2):
+        """Click a balance-changing control, retrying only when nothing changed.
+
+        A successful transaction can take several seconds to settle, so use
+        the existing full balance window before deciding the click was lost.
+        Once any different balance is observed the UI has acknowledged the
+        input; never click again, even if the result is not the one expected.
+        An unreadable balance is likewise not proof that the click failed.
+        """
+        after = before
+        for attempt in range(attempts):
+            if attempt:
+                self._log(f"{name}点击后余额未变化，重试点击（第{attempt + 1}次）")
+            self._click(x, y, _SHOP_CLICK_SETTLE)
+            after = self._settled_balance(expected)
+            if after == expected or after != before:
+                return after
+        return after
 
     def _price(self, btn):
         """Read only the price digits, preserving anti-aliased strokes."""
@@ -652,25 +734,29 @@ class CardGameRunner:
         control = _btn(before, action)
         if not control:
             raise _Stop(f"未识别操作目标，已停止：{action}")
-        safe = retry and action in ("挑战", "开始竞秘", "继续游戏", "点击空白处继续", "点击任意处继续")
         transition = _Transition(action, x, y)
         while True:
             if action == "领取奖励" and self.claim_budget is not None:
                 if type(balance) is not int or not 5 <= balance <= 300:
                     raise _Stop("无法核对行程，已停止")
-                try:
-                    self.claim_budget.dispatch(
-                        lambda: self._click(x, y, 0.0, transition=transition),
-                        kind="red_vine", travel_passes=5, balance=balance,
-                    )
-                except CardGameExit as exc:
-                    raise _Stop(str(exc)) from exc
+                if transition.retries == 0:
+                    try:
+                        self.claim_budget.dispatch(
+                            lambda: self._click(x, y, 0.0, transition=transition),
+                            kind="red_vine", travel_passes=5, balance=balance,
+                        )
+                    except CardGameExit as exc:
+                        raise _Stop(str(exc)) from exc
+                else:
+                    # Retry the same physical click after an unchanged receipt,
+                    # never a second budget dispatch.
+                    self._click(x, y, 0.0, transition=transition)
             else:
                 self._click(x, y, 0.0, transition=transition)
             if self._wait_control_gone(before, action, wait * 0.55):
                 self._unconfirmed = None
                 return
-            if not safe or transition.retries:
+            if transition.retries:
                 self._stop_unconfirmed()
             # Compare the OCR box to its own baseline, not to the fixed click
             # position. The start button text can be far from its action point.
@@ -682,6 +768,7 @@ class CardGameRunner:
                                ("购买", "补充", "领取奖励", "取消", "确认", "回合", "重新挑战"))):
                     self._stop_unconfirmed()
             transition.retries = 1
+            self._log(f"{action}点击后画面未变化，重试点击（第2次）")
 
     def _verify_claim(self, reward, energy):
         self._sleep(_CLICK_POLL)
@@ -708,14 +795,19 @@ class CardGameRunner:
     def _switch_character(self):
         """Advance past every 3/3 character; return switched/all_cleared."""
         for _hop in range(self.max_character_hops):
-            self._click(*FIX["右箭头"], 1.65)
-            ls2, t2 = [], ""
-            for _ in range(3):
-                ls2 = self._look()
-                t2 = _text(ls2)
-                if _btn(ls2, "挑战") or _LOCKED_RE.search(t2):
-                    break
-                self._sleep(1.5)
+            before = self._look()
+            ok, ls2 = self._click_verified(
+                *FIX["右箭头"],
+                lambda lines: bool(_btn(lines, "挑战") or _LOCKED_RE.search(_text(lines))),
+                name="切换角色",
+                timeout=4.5,
+                delay=1.65,
+                poll=1.5,
+                before=before,
+            )
+            if not ok:
+                raise _Stop("切换下一个角色点击未生效（看 char_done）")
+            t2 = _text(ls2)
             if _LOCKED_RE.search(t2):
                 return "all_cleared"
             if _btn(ls2, "挑战") and not _DONE_RE.search(t2):
@@ -845,6 +937,9 @@ class CardGameRunner:
             if moon_feather:
                 rules["moon_feather"] = True
             self._write_character(rules)
+            if state["last"] == "win":
+                self._log("胜利返回角色页，等待挑战按钮响应")
+                self._sleep(_POST_WIN_CHALLENGE_DELAY)
             self._log("点挑战")
             self._campaign_click(*FIX["挑战"], 5, action="挑战", retry=True)
             return None

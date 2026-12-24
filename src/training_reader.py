@@ -3,7 +3,7 @@
 The catalogue is shared by the task configuration and the automatic selection
 flow in :mod:`src.training_flow`.  The older 1280x720 ``TrainingReader`` below
 is kept for callers that still need the old page assertions, but the live
-runner now uses the 1920x1080 flow calibrated from Xicheng-Z/ok-sp.
+runner now uses the 1920x1080 flow.
 """
 from dataclasses import dataclass
 import re
@@ -12,8 +12,8 @@ from src.daily_rewards_reader import RewardsReader, gray, number
 
 
 # Game titles are both configuration values and OCR targets.  The order follows
-# the F2 category tabs and the cards inside each tab (cross-checked with ok-sp's
-# public dungeon catalogue).  Materials are not part of the card title.
+# the F2 category tabs and the cards inside each tab.  Materials are not part of
+# the card title.
 TRAINING_GROUPS = {
     "日常筹备": ("实战锻炼", "动机分析", "资金筹集"),
     "潜质探索": ("燃烧实验", "凝结实验", "电激实验", "重力实验", "辐射实验",

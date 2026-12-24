@@ -41,7 +41,7 @@ class HotelSession(ForegroundSession):
         self._ensure_running()
         normalized = str(name).strip().lower()
         if uses_foreground_navigation(self.task):
-            # 后台窗口消息无法让角色走动（Els 结论）：按住移动键前先切回
+            # 后台窗口消息无法让角色走动：按住移动键前先切回
             # 真实前台，再用真实键盘按下。
             press_navigation_key(self.task, name, self.FOREGROUND_NAVIGATION_MESSAGE)
             self._real_keys.add(normalized)

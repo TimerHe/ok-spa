@@ -46,6 +46,22 @@ def _text(lines):
     return "|".join(str(line.get("t", "")).replace(" ", "").replace("／", "/") for line in lines)
 
 
+def _ocr_signature(lines):
+    """Comparable OCR text used to tell "unchanged" from "went elsewhere".
+
+    Positions are intentionally excluded: small camera/UI jitter must not look
+    like an accepted action, while a changed label (balance, page title,
+    button set) is enough to stop before retrying an uncertain click.
+    """
+    return tuple(
+        sorted(
+            str(line.get("t", "")).replace(" ", "").strip()
+            for line in lines
+            if str(line.get("t", "")).strip()
+        )
+    )
+
+
 def hand_size(lines):
     """Read the ``n/12`` hand counter shown above the cards."""
     for line in lines:
@@ -107,6 +123,25 @@ def _continue_prompt(text):
     return "回合" not in text and ("点击空白处继续" in text or "点击任意处继续" in text)
 
 
+def _campaign_summary(text):
+    """Whether OCR shows campaign-owned controls, even with stale table labels.
+
+    The campaign summary is rendered immediately after the in-table victory
+    overlay, so one OCR frame can retain both sets of labels (for example
+    ``胜利奖励`` / ``剩余出牌次数`` / ``回合14/14`` from the table plus the
+    settlement controls).  Explicit campaign controls are authoritative: the
+    pilot must hand this page back instead of clicking the now-empty table
+    area where the reward prompt used to be.
+    """
+    labels = set(text.split("|"))
+    return (
+        "红藤尽头" in labels
+        or "结算" in labels
+        or ("领取奖励" in labels and ("跳过" in labels or "重新挑战" in labels))
+        or ("重新挑战" in labels and "退出" in labels)
+    )
+
+
 def _table_victory_reward(text):
     """Whether OCR shows the in-table victory reward, not the campaign summary.
 
@@ -115,6 +150,8 @@ def _table_victory_reward(text):
     round number.  OCR occasionally drops the counter, so accept either the
     full reward pair or a campaign-success label together with a round count.
     """
+    if _campaign_summary(text):
+        return False
     return (
         "剩余出牌次数" in text
         or ("胜利奖励" in text and "秘密线索" in text)

@@ -51,8 +51,8 @@ class GachaVisualHelpersTest(unittest.TestCase):
 
     def test_pool_subtitle_describes_both_pool_families(self):
         self.assertIn("100", pool_subtitle(pool_stats(hard=100)))
-        self.assertIn(_tr("首演", "Debut"), pool_subtitle({"pool_id": "4001", "hard_pity": 50, "has_up": True, "kind": "character"}))
-        self.assertIn(_tr("动机", "motive"), pool_subtitle(pool_stats(has_up=False, kind="motive")))
+        self.assertIn("首演", pool_subtitle({"pool_id": "4001", "hard_pity": 50, "has_up": True, "kind": "character"}))
+        self.assertIn("动机", pool_subtitle(pool_stats(has_up=False, kind="motive")))
 
     def test_pity_card_preserves_uncertainty_and_limit_states(self):
         self.assertEqual(pity_card_stats(pool_stats(status="invalid"))[0], _tr("记录异常", "Invalid records"))
