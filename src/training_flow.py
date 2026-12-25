@@ -204,6 +204,8 @@ class Scene:
     retry: tuple | None = field(default=None, compare=False)
     # 重案回顾详情页的本周可收取奖励次数剩余值（如 2/3 读作 2）。
     attempts: int | None = None
+    # Same-frame OCR fallback only. Never carry this count between observations.
+    exercise_count: int | None = field(default=None, compare=False)
 
 
 @dataclass
@@ -1058,9 +1060,20 @@ def recognize(frame, task, hit, in_run=False, target=EXERCISE):
                  or hit("combat_objective_light", 54, 235, 275, 308, .78)
                  or (weekly and hit("combat_objective_weekly", 54, 235, 275, 308,
                                     _WEEKLY_OBJECTIVE_SCORE)))
-    if (hit("combat_clock", 870, 140, 999, 214, .74) and objective
+    if (hit("combat_clock", 870, 140, 999, 214, .74)
+            and (objective or (target == EXERCISE and callable(getattr(task, "ocr", None))))
             and hit("combat_e_key", 1740, 870, 1855, 928, .71)):
-        return Scene("battle")
+        if objective:
+            return Scene("battle")
+        # 实战锻炼一阶的目标字距可能不同。仅在其余两项命中后读当前帧整行。
+        try:
+            words = _read(task, frame, (33, 235, 294, 304))
+        except (RuntimeError, ValueError, TypeError, TimeoutError, cv2.error):
+            return unknown
+        if len(words) == 1:
+            match = re.fullmatch(r"击败所有敌人:([0-9])/10", words[0].text)
+            if match:
+                return Scene("battle", exercise_count=int(match[1]))
     key = mark("interact", 896, 504, 986, 628, .81) or mark("reward_f", 896, 504, 986, 628, .85)
     if key and mark("take", 1021, 505, 1223, 630, .84):
         return Scene("reward_prompt")
@@ -1834,8 +1847,12 @@ class TrainingFlow:
     def _combat_action(self, frame, hit, view, hold, policy, interaction):
         # Only the current timed training HUD may authorise input.  The generic
         # legacy combat HUD is not training evidence.
-        state = (combat_state(frame, hit, weekly=self.weekly)
-                 if view.page == "battle" else None)
+        state = None
+        if view.page == "battle":
+            if self.target == EXERCISE and view.exercise_count is not None:
+                state = combat_state(frame, hit, exercise_count=view.exercise_count)
+            else:
+                state = combat_state(frame, hit, weekly=self.weekly)
         action = policy.next_action(state, self.clock())
         if action == "attack":
             # This starts or renews the hold.  The lease expires by itself if

@@ -95,7 +95,8 @@ def _center_parry(hit):
     )
 
 
-def combat_state(frame, hit, *, dodge_finder=find_dodge_prompt, weekly=False):
+def combat_state(frame, hit, *, dodge_finder=find_dodge_prompt, weekly=False,
+                 exercise_count=None):
     """Classify one training frame, returning ``None`` when combat is unproven.
 
     ``hit`` is the repo's ``activity_nav.make_hit`` contract.  A frame is only
@@ -125,7 +126,11 @@ def combat_state(frame, hit, *, dodge_finder=find_dodge_prompt, weekly=False):
             hit("combat_objective_weekly", *_HUD_OBJECTIVE[:4], _WEEKLY_OBJECTIVE_SCORE)
             if weekly else None
         )
-        if objective is None and objective_light is None and weekly_objective is None:
+        # Only the full, current-frame exercise objective with an unfinished
+        # counter can replace a missed objective template. Keep all other gates.
+        exercise = not weekly and type(exercise_count) is int and 0 <= exercise_count < 10
+        if (objective is None and objective_light is None
+                and weekly_objective is None and not exercise):
             return None
         e_key = hit("combat_e_key", *_HUD_E_KEY)
         if e_key is None:
