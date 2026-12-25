@@ -279,7 +279,8 @@ class TestSilverGachaApi(unittest.TestCase):
                 self.assertEqual(api.detect_global_region(glb_data, server_id="976"), "asia")
                 self.assertEqual(api.detect_global_region(glb_data, server_id="9999"), "")
 
-                # Webcache History matches world_id when logs are absent.
+                # Webcache History matches world_id when logs are absent, and
+                # ignores entries whose world_id belongs to a different server.
                 history = root / "SilverPalace" / "Saved" / "webcache_6613" / "Default" / "History"
                 history.parent.mkdir(parents=True)
                 history.write_bytes(
@@ -287,6 +288,8 @@ class TestSilverGachaApi(unittest.TestCase):
                     b"region=eu&world_id=888&sign=abc suffix"
                 )
                 self.assertEqual(api.detect_global_region(glb_data, server_id="888"), "eu")
+                self.assertEqual(api.detect_global_region(glb_data, server_id="976"), "asia")
+                self.assertEqual(api.detect_global_region(glb_data, server_id="9999"), "")
 
                 # netsilver log takes precedence over older webcache history.
                 logs_dir = root / "SilverPalace" / "Saved" / "Logs"

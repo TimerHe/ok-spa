@@ -411,11 +411,12 @@ def _region_from_webcache_history(saved_dir: Path, server_id: str = "") -> str:
         for match in _GLOBAL_GACHA_REDIRECT_RE.finditer(raw):
             region = match.group(1).decode("ascii", errors="ignore").lower()
             query_bytes = match.group(2)
-            fallback = region
-            if target_world:
-                world_match = re.search(rb"(?:^|&)world_id=([0-9A-Za-z_-]+)(?:&|$)", query_bytes)
-                if world_match and world_match.group(1) == target_world:
+            world_match = re.search(rb"(?:^|&)world_id=([0-9A-Za-z_-]+)(?:&|$)", query_bytes)
+            if target_world and world_match:
+                if world_match.group(1) == target_world:
                     return region
+            else:
+                fallback = region
     return fallback
 
 
