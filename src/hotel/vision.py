@@ -570,7 +570,8 @@ def registration_action(
     # Scale 2 is more reliable than scale 3 for this compact gold button.
     # Match the caption inside the crop so a stray OCR fragment cannot hide it.
     button = ""
-    for scale in (2, view.text_scale):
+    scales = tuple(dict.fromkeys((2, view.text_scale)))
+    for scale in scales:
         text = view.text(REGISTER_BUTTON, scale=scale)
         button = next(
             (name for name in ("登记入住", "配置阵容") if name in text), "",
@@ -578,12 +579,14 @@ def registration_action(
         if button:
             break
     if not button:
-        notice = view.text(REGISTER_UNLOCK_NOTICE, scale=2)
-        if "解锁" in notice:
-            return HotelAction(
-                "stop",
-                f"目标难度 {wanted} 尚未解锁或无法确认，已停止（未入住）。",
-            )
+        # Same scale fallback as the button caption, so a missed OCR pass
+        # at scale 2 cannot leave the task waiting until timeout.
+        for scale in scales:
+            if "解锁" in view.text(REGISTER_UNLOCK_NOTICE, scale=scale):
+                return HotelAction(
+                    "stop",
+                    f"目标难度 {wanted} 尚未解锁或无法确认，已停止（未入住）。",
+                )
         return None
     # The gold button has an animation; verify bright wings on both sides
     # instead of trusting OCR alone.

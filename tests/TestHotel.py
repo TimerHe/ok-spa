@@ -578,6 +578,26 @@ class TestHotelVision(unittest.TestCase):
         self.assertEqual(action.kind, "stop")
         self.assertIn("尚未解锁", action.label)
 
+    def test_registration_unlock_notice_falls_back_to_text_scale(self):
+        base = registration_view(available=("I", "II"), selected="II", button="")
+        calls = []
+
+        class ScaleView(StubView):
+            def text(self, box, *, scale=None):
+                if tuple(box) == vision.REGISTER_UNLOCK_NOTICE:
+                    calls.append(scale)
+                    return "通关上一难度后解锁" if scale == self.text_scale else ""
+                return super().text(box, scale=scale)
+
+        view = ScaleView(frame=base.frame)
+        view.texts = base.texts
+        view.wordmap = base.wordmap
+        view.locs = base.locs
+        action = vision.registration_action(view, mode="highest")
+        self.assertEqual(action.kind, "stop")
+        self.assertIn("尚未解锁", action.label)
+        self.assertEqual(calls, [2, view.text_scale])
+
     def test_registration_configures_empty_party_with_recommended_team(self):
         empty = registration_view(selected="I", button="配置阵容", team_empty=True)
         action = vision.registration_action(empty, mode="lowest")
