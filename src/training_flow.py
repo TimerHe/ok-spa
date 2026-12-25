@@ -1060,7 +1060,8 @@ def recognize(frame, task, hit, in_run=False, target=EXERCISE):
                  or hit("combat_objective_light", 54, 235, 275, 308, .78)
                  or (weekly and hit("combat_objective_weekly", 54, 235, 275, 308,
                                     _WEEKLY_OBJECTIVE_SCORE)))
-    if (hit("combat_clock", 870, 140, 999, 214, .74)
+    clock = hit("combat_clock", 870, 140, 999, 214, .74)
+    if (clock
             and (objective or (target == EXERCISE and callable(getattr(task, "ocr", None))))
             and hit("combat_e_key", 1740, 870, 1855, 928, .71)):
         if objective:
@@ -1077,6 +1078,19 @@ def recognize(frame, task, hit, in_run=False, target=EXERCISE):
     key = mark("interact", 896, 504, 986, 628, .81) or mark("reward_f", 896, 504, 986, 628, .85)
     if key and mark("take", 1021, 505, 1223, 630, .84):
         return Scene("reward_prompt")
+    # 半透明提示可能只命中 F 键。仅实战锻炼战后补读同帧、同行的完整交互文案。
+    if (key and in_run and target == EXERCISE and not clock and not objective
+            and not mark("start", 1021, 505, 1223, 630, .86)
+            and callable(getattr(task, "ocr", None))):
+        try:
+            words = _read(task, frame, (1021, 505, 1223, 630))
+        except (RuntimeError, ValueError, TypeError, TimeoutError, cv2.error):
+            return unknown
+        if len(words) == 1 and words[0].text == "领取奖励":
+            dx = words[0].x * 1920 - key[0]
+            dy = words[0].y * 1080 - key[1]
+            if 143 <= dx <= 174 and abs(dy) <= 9:
+                return Scene("reward_prompt")
     if weekly and in_run and _battle_finished(task, frame):
         point = _weekly_reward_point(frame)
         if point is None:

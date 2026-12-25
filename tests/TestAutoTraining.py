@@ -35,7 +35,7 @@ from src.training_options import (CHOOSE, FOLLOW_GOAL, GOAL_CHOOSE, GOAL_MATERIA
                                   NOT_SELECTED, PICKER_CATEGORIES, SUPPORTED_CATEGORIES,
                                   TRAINING_DUNGEON_CATEGORY, dungeons_in)
 from src.training_budget import TrainingBudget, TrainingBudgetError, TrainingCharge
-from src.training_flow import (Scene, TrainingExhausted, TrainingSkip,
+from src.training_flow import (EXERCISE, Scene, TrainingExhausted, TrainingSkip,
                                TrainingTargetUnavailable, _GoalWord,
                                _REWARD_ALIGN_PX,
                                _REWARD_PROMPT_WAIT, _REWARD_SEARCH_TURNS,
@@ -373,6 +373,77 @@ class TestTrainingReader(unittest.TestCase):
 
 
 class TestTrainingFlowRecognition(unittest.TestCase):
+    @staticmethod
+    def interaction_frame(*, key=True, label="take", faded=True):
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        templates = load_templates()
+        if key:
+            cap = templates["training_reward_f"]
+            h, w = cap.shape[:2]
+            frame[548:548 + h, 928:928 + w] = cap
+        text = templates["training_" + label]
+        if faded:
+            # The template is still legible over a patterned background.
+            backdrop = np.full_like(text, 40)
+            for x in range(0, text.shape[1], 24):
+                backdrop[:, x:x + 12] = 195
+            text = cv2.addWeighted(text, .65, backdrop, .35, 0)
+        height, width = text.shape[:2]
+        frame[546:546 + height, 1055:1055 + width] = text
+        return frame
+
+    def test_faded_reward_needs_the_exact_interaction_on_the_same_line(self):
+        frame = self.interaction_frame()
+        hit = make_hit(frame)
+        self.assertFalse(hit("training_take", 1021, 505, 1223, 630, .84))
+        task = SimpleNamespace(ocr=Mock())
+        box = local_box("领取奖励", 243, 177)
+        for boxes, expected in (([box], "reward_prompt"), ([], "unknown"),
+                                ([local_box("开启历练", 243, 177)], "unknown"),
+                                ([local_box("领取奖励", 243, 267)], "unknown"),
+                                ([local_box("领取奖励", 417, 177)], "unknown"),
+                                ([box, box], "unknown")):
+            task.ocr.reset_mock()
+            task.ocr.return_value = boxes
+            view = recognize(frame, task, hit, in_run=True, target=EXERCISE)
+            self.assertEqual(view.page, expected)
+            task.ocr.assert_called_once()
+            self.assertEqual(task.ocr.call_args.kwargs["frame"].shape, (375, 606, 3))
+        task.ocr.side_effect = RuntimeError("OCR unavailable")
+        task.ocr.reset_mock()
+        self.assertEqual(recognize(frame, task, hit, in_run=True, target=EXERCISE).page, "unknown")
+        task.ocr.assert_called_once()
+
+    def test_reward_ocr_is_limited_to_an_unresolved_exercise_prompt(self):
+        task = SimpleNamespace(ocr=Mock(return_value=[local_box("领取奖励", 243, 177)]))
+        frame = self.interaction_frame()
+        timed = frame.copy()
+        clock = load_templates()["combat_clock"]
+        h, w = clock.shape[:2]
+        timed[163:163 + h, 900:900 + w] = clock
+        for sample, in_run, target in (
+                (frame, False, EXERCISE), (frame, True, "腐化实验"), (timed, True, EXERCISE),
+                (self.interaction_frame(key=False), True, EXERCISE),
+                (self.interaction_frame(label="start", faded=False), True, EXERCISE)):
+            view = recognize(sample, task, make_hit(sample), in_run=in_run, target=target)
+            self.assertNotEqual(view.page, "reward_prompt")
+        direct = self.interaction_frame(faded=False)
+        self.assertEqual(recognize(direct, task, make_hit(direct), in_run=True,
+                                   target=EXERCISE).page, "reward_prompt")
+        task.ocr.assert_not_called()
+
+    def test_reward_key_is_not_pressed_if_the_prompt_changes_before_send(self):
+        reward = self.interaction_frame()
+        entry = self.interaction_frame(label="start", faded=False)
+        task = SimpleNamespace(ocr=Mock(return_value=[local_box("领取奖励", 243, 177)]))
+        session = SimpleNamespace(capture=Mock(side_effect=[reward, reward, entry]), press=Mock())
+        flow = TrainingFlow(task, session, EXERCISE, lambda: None, sleep=lambda _: None)
+        prompt = flow.wait({"reward_prompt"}, 2, reward=True)
+        with self.assertRaisesRegex(RuntimeError, "历练目标已变化"):
+            flow.send(prompt, reward=True)
+        self.assertEqual(task.ocr.call_count, 2)
+        session.press.assert_not_called()
+
     def test_energy_requires_one_unambiguous_reading_of_240(self):
         word = _Word
         self.assertEqual(_energy([word("精力", .80, .05), word("120/240", .90, .05)]), 120)
