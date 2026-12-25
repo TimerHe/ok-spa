@@ -14,18 +14,57 @@ repeated fresh readings and verify the result before closing it.  Claim clicks
 are written to the durable pending-charge ledger before they are sent (see
 ``src.daily_rewards``): ``daily_activity`` and ``daily_mail`` are separate
 blocking groups, so only the module whose own record is unresolved is skipped.
-An activity claim is settled only by a 已获得 receipt or two stable frames
-showing its explicit 待领取 target gone; anything else stays pending for
-manual review and is never retried.
+A receipt immediately settles the current claim. Only a refreshed grid
+can authorize another click. Without a receipt the target must change from
+ready to claimed, not just move or disappear.
 """
 
 from src import keybindings
-from src.daily_extras_reader import DailyExtrasReader
+from src.daily_extras_reader import ActivitySnapshot, DailyExtrasReader, same_activity_cell
 from src.daily_rewards import (
     STOPPED_MESSAGE, DailyRewardsRunner, RewardsError, _is_stopped_error,
 )
 from src.daily_rewards_reader import gray
 from src.pending_charges import PendingChargeError
+
+
+def _same_done_cell(first, second):
+    return all(same_activity_cell(a, b) for a in first for b in second)
+
+
+def _same_cells(first, second, match=same_activity_cell):
+    """Require a unique match both ways, allowing the existing 24px OCR jitter."""
+    if len(first) != len(second):
+        return False
+    for source, targets in ((first, second), (second, first)):
+        for point in source:
+            if sum(match(point, other) for other in targets) != 1:
+                return False
+    return True
+
+
+def _stable_extra(current, previous):
+    if current != previous:
+        return False
+    return not isinstance(current, ActivitySnapshot) or (
+        _same_cells(current.ready_points, previous.ready_points)
+        and _same_cells(current.done_cells, previous.done_cells, _same_done_cell)
+    )
+
+
+def _activity_updated(before, after, receipt):
+    """A smaller count alone cannot identify which card disappeared."""
+    point = before.ready_points[0]
+    if (len(after.ready_points) >= len(before.ready_points)
+            or any(same_activity_cell(point, other) for other in after.ready_points)):
+        return False
+    others_match = _same_cells(before.ready_points[1:], after.ready_points)
+    expected = before.done_cells + ((point,),)
+    target_claimed = _same_cells(expected, after.done_cells, _same_done_cell)
+    if receipt:
+        # A receipt can cover several cards, and the remaining row may reflow.
+        return not after.ready_points or others_match or target_claimed
+    return others_match and target_claimed
 
 
 class DailyExtrasRunner(DailyRewardsRunner):
@@ -38,7 +77,7 @@ class DailyExtrasRunner(DailyRewardsRunner):
         "mail": "daily_mail",
     }
     CLAIM_EVIDENCE = {
-        "activity": "活动页领取：已获得浮层，或目标待领取动作连续两帧变为已领取/等待/消失",
+        "activity": "活动页领取：已获得浮层，或连续两帧确认目标卡从待领取变为已领取或已签到",
         "mail": "邮件一键领取：已获得浮层，或领取按钮连续两帧保持不可领取",
     }
     ENTRY_NAMES = {"activity": "activity", "mail": "mail"}
@@ -69,7 +108,7 @@ class DailyExtrasRunner(DailyRewardsRunner):
             self._check()
             value = read(self._capture())
             if value is not None and value.kind != "unknown":
-                if value == previous:
+                if _stable_extra(value, previous):
                     return value
                 previous = value
             else:
@@ -183,60 +222,55 @@ class DailyExtrasRunner(DailyRewardsRunner):
             "活动页 was not confirmed twice; stopped without claiming.",
         )
         claimed = 0
-        while before.kind == "ready":
+        while before is not None and before.kind == "ready":
             point = before.ready_points[0]
             self._note(f"活动页 · 待领取 #{claimed + 1} ({point[0]}, {point[1]})")
             self._claim("activity", "活动页待领取", *point)
             record_id = (self._active_claim or {}).get("record_id", "")
-            after = self._finish_activity(point, record_id)
+            before = self._finish_activity(before, record_id)
             claimed += 1
-            if after is None:
-                # The receipt was confirmed and dismissed.  Re-read the page
-                # before deciding whether another explicit 待领取 is present.
-                before = self._confirmed_extra(
-                    self.reader.activity,
-                    "活动页 was not confirmed twice after a receipt; "
-                    "stopped without another claim.",
-                )
-            else:
-                before = after
         outcome = "claimed" if claimed else (
             "already_done" if before.kind == "done" else "waiting")
         self.report.sections["activity"] = outcome
         self._ensure_home()
 
-    def _finish_activity(self, point, record_id):
-        """Settle one claim only on a receipt or two stable frames without its target."""
+    def _finish_activity(self, before, record_id):
+        """Settle this claim separately from permission to click the next card."""
         deadline = self._clock() + max(self.timeout, 10.0)
         previous = None
+        receipt = False
         while self._clock() < deadline:
             self._check()
             image = self._capture()
             if self.reader.scene(image) == "got":
-                self._verified("receipt_overlay", "已获得 shown after claiming 活动页 reward")
-                self._note("活动页 · 待领取 → receipt")
-                self._dismiss_got()
-                return None
-            after = self.reader.activity(image)
-            if after is not None and after.kind in ("ready", "done", "waiting"):
-                target_present = any(
-                    abs(x - point[0]) <= 24 and abs(y - point[1]) <= 24
-                    for x, y in after.ready_points
-                )
-                if not target_present:
-                    if after == previous:
-                        self._verified(
-                            "activity_state_changed",
-                            f"the clicked 待领取 at {point} became {after.kind} or disappeared",
-                        )
-                        self._note(f"活动页 · 待领取 → {after.kind}")
-                        return after
-                    previous = after
-                else:
-                    previous = None
-            else:
+                if not receipt:
+                    self._check()
+                    self._verified("receipt_overlay", "已获得 shown after claiming 活动页 reward")
+                    self._note("活动页 · 待领取 → receipt")
+                    receipt = True
+                    self._dismiss_got()
                 previous = None
+            elif receipt and self._is_world(image):
+                # The activity closed. There is nothing else to click here.
+                return None
+            else:
+                after = self.reader.activity(image)
+                if (after is not None and after.kind in ("ready", "done", "waiting")
+                        and _stable_extra(after, previous)
+                        and _activity_updated(before, previous, receipt)
+                        and _activity_updated(before, after, receipt)):
+                    self._check()
+                    if not receipt:
+                        self._verified("activity_state_changed", "the targeted card changed to claimed")
+                        self._note("活动页 · 待领取 → claimed")
+                    return after
+                previous = after
             self._wait(self.poll)
+        if receipt:
+            raise RewardsError(
+                "活动页已确认本次领取，但未确认刷新后的页面，未继续点击。",
+                code="activity_refresh",
+            )
         raise RewardsError(
             f"活动页领取结果未确认：待核记录 {record_id} 保持待核；未重试、未再次点击，"
             "请先人工核对。",

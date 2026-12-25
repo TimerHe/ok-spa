@@ -170,19 +170,46 @@ def mail_entry_point(image):
     x, y = peak
     return (round(x1 + x + tw / 2), round(y1 + y + th / 2))
 
+
+def same_activity_cell(a, b):
+    return abs(a[0] - b[0]) <= 24 and abs(a[1] - b[1]) <= 24
+
+
+def _activity_cells(labels):
+    """Group identical done labels only when every pair fits the same cell."""
+    cells = []
+    for text, x, y in labels:
+        point = (x, y)
+        nearby = [
+            (name, points) for name, points in cells
+            if (text in ACTIVITY_DONE or name in ACTIVITY_DONE)
+            and any(same_activity_cell(point, other) for other in points)
+        ]
+        if not nearby:
+            cells.append((text, [point]))
+            continue
+        name, points = nearby[0]
+        if (len(nearby) != 1 or text != name
+                or not all(same_activity_cell(point, other) for other in points)):
+            return None
+        points.append(point)
+    return cells
+
+
 @dataclass(frozen=True)
 class ActivitySnapshot:
     """A stable-looking activity-page reading; ``unknown`` never authorizes input.
 
     ``states`` carries only the ordered label texts, so harmless OCR jitter in
     pixel positions cannot prevent two frames from agreeing.  ``ready_points``
-    are the click targets for this particular frame and are excluded from
-    equality for the same reason.
+    and ``done_cells`` are excluded from equality. Preserve all OCR centres in
+    each done cell so grouping cannot widen the tolerance for a receipt.
     """
 
     kind: str
     ready_points: tuple[tuple[int, int], ...] = field(default=(), compare=False)
     states: tuple[str, ...] = ()
+    done_cells: tuple[tuple[tuple[int, int], ...], ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True)
@@ -218,12 +245,14 @@ class DailyExtrasReader(RewardsReader):
              if text in ACTIVITY_STATES and 640 <= x <= 1260 and 240 <= y <= 700),
             key=lambda item: (item[2], item[1]),
         )
-        states = tuple(text for text, _, _ in labels)
         ready = [(x, y) for text, x, y in labels if text == ACTIVITY_READY]
-        if any(abs(x - other_x) <= 30 and abs(y - other_y) <= 30
-               for index, (x, y) in enumerate(ready)
-               for other_x, other_y in ready[index + 1:]):
-            return ActivitySnapshot("unknown", states=states)
+        cells = _activity_cells(labels)
+        if cells is None or any(abs(x - other_x) <= 30 and abs(y - other_y) <= 30
+                                for index, (x, y) in enumerate(ready)
+                                for other_x, other_y in ready[index + 1:]):
+            return ActivitySnapshot("unknown", states=tuple(text for text, _, _ in labels))
+        states = tuple(text for text, _ in cells)
+        done = tuple(tuple(points) for text, points in cells if text in ACTIVITY_DONE)
         if not ready:
             if any(text in ACTIVITY_WAITING for text in states):
                 kind = "waiting"
@@ -231,8 +260,8 @@ class DailyExtrasReader(RewardsReader):
                 kind = "done"
             else:
                 kind = "unknown"
-            return ActivitySnapshot(kind, states=states)
-        return ActivitySnapshot("ready", ready_points=tuple(ready), states=states)
+            return ActivitySnapshot(kind, states=states, done_cells=done)
+        return ActivitySnapshot("ready", ready_points=tuple(ready), states=states, done_cells=done)
 
     def mail(self, image):
         """Read the mailbox from its header/footer templates and claim-all tone."""
