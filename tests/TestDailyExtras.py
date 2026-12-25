@@ -137,6 +137,23 @@ class TestDailyExtrasReader(unittest.TestCase):
         self.assertEqual(snap.ready_points, ())
         self.assertTrue(snap.states)
 
+    def test_only_unambiguous_duplicate_done_labels_count_as_one_cell(self):
+        for rows, kind, size in [
+            ([("已领取", 850), ("已领取", 874)], "done", 1),
+            ([("已签到", 875), ("已签到", 850)], "done", 2),
+            ([("已领取", 850), ("已领取", 870), ("已领取", 890)], "unknown", 0),
+            ([("已领取", 850), ("已签到", 850)], "unknown", 0),
+            ([("已签到", 850), ("待领取", 851)], "unknown", 0),
+            ([("待领取", 850), ("待领取", 880)], "unknown", 0),
+        ]:
+            with self.subTest(rows=rows):
+                boxes = activity_boxes([], extra=[full_box(t, x, 382) for t, x in rows])
+                snap = DailyExtrasReader(task=FakeOcrTask(boxes)).activity(blank())
+                self.assertEqual(snap.kind, kind)
+                self.assertEqual(snap.ready_points, ())
+                if kind == "done":
+                    self.assertEqual(len(snap.states), size)
+
     def test_mail_distinguishes_bright_ready_from_disabled_all_read_button(self):
         reader = DailyExtrasReader(task=FakeOcrTask([]))
         ready = reader.mail(mail_frame("ready"))
@@ -395,6 +412,29 @@ class TestDailyExtrasRunner(unittest.TestCase):
         self.assertEqual(clicks, [])
         self.assertFalse(report.claim_confirmed)
         self.assertEqual(self.ledger.snapshot().pending, ())
+
+    def test_duplicate_done_labels_do_not_block_or_invent_a_receipt(self):
+        from itertools import cycle
+        from src.pending_charges import PendingChargeLedger
+
+        for offset in (24, 25):
+            with self.subTest(offset=offset):
+                duplicates = cycle((True, False))
+
+                def labels(n):
+                    old = [("已领取", 718), ("已领取", 720)]
+                    if not n:
+                        return old + [("待领取", 850)]
+                    done = [("已签到", 850 + offset)]
+                    if next(duplicates):
+                        done.append(("已签到", 851))
+                    return old + done
+
+                ledger = PendingChargeLedger()
+                report, clicks = self._play_activity(labels, ledger=ledger)
+                self.assertEqual(clicks, [(850, 382)])
+                self.assertEqual(report.claim_confirmed, offset == 24)
+                self.assertEqual(len(ledger.snapshot().pending), int(offset == 25))
 
     def test_shifted_activity_target_is_not_a_receipt_and_mail_can_run_after_restart(self):
         from src.pending_charges import PendingChargeLedger

@@ -20,7 +20,7 @@ ready to claimed, not just move or disappear.
 """
 
 from src import keybindings
-from src.daily_extras_reader import ActivitySnapshot, DailyExtrasReader
+from src.daily_extras_reader import ActivitySnapshot, DailyExtrasReader, same_activity_cell
 from src.daily_rewards import (
     STOPPED_MESSAGE, DailyRewardsRunner, RewardsError, _is_stopped_error,
 )
@@ -28,17 +28,17 @@ from src.daily_rewards_reader import gray
 from src.pending_charges import PendingChargeError
 
 
-def _same_cell(a, b):
-    return abs(a[0] - b[0]) <= 24 and abs(a[1] - b[1]) <= 24
+def _same_done_cell(first, second):
+    return all(same_activity_cell(a, b) for a in first for b in second)
 
 
-def _same_cells(first, second):
+def _same_cells(first, second, match=same_activity_cell):
     """Require a unique match both ways, allowing the existing 24px OCR jitter."""
     if len(first) != len(second):
         return False
     for source, targets in ((first, second), (second, first)):
         for point in source:
-            if sum(_same_cell(point, other) for other in targets) != 1:
+            if sum(match(point, other) for other in targets) != 1:
                 return False
     return True
 
@@ -48,7 +48,7 @@ def _stable_extra(current, previous):
         return False
     return not isinstance(current, ActivitySnapshot) or (
         _same_cells(current.ready_points, previous.ready_points)
-        and _same_cells(current.done_points, previous.done_points)
+        and _same_cells(current.done_cells, previous.done_cells, _same_done_cell)
     )
 
 
@@ -56,10 +56,11 @@ def _activity_updated(before, after, receipt):
     """A smaller count alone cannot identify which card disappeared."""
     point = before.ready_points[0]
     if (len(after.ready_points) >= len(before.ready_points)
-            or any(_same_cell(point, other) for other in after.ready_points)):
+            or any(same_activity_cell(point, other) for other in after.ready_points)):
         return False
     others_match = _same_cells(before.ready_points[1:], after.ready_points)
-    target_claimed = _same_cells(before.done_points + (point,), after.done_points)
+    expected = before.done_cells + ((point,),)
+    target_claimed = _same_cells(expected, after.done_cells, _same_done_cell)
     if receipt:
         # A receipt can cover several cards, and the remaining row may reflow.
         return not after.ready_points or others_match or target_claimed
@@ -256,6 +257,7 @@ class DailyExtrasRunner(DailyRewardsRunner):
                 after = self.reader.activity(image)
                 if (after is not None and after.kind in ("ready", "done", "waiting")
                         and _stable_extra(after, previous)
+                        and _activity_updated(before, previous, receipt)
                         and _activity_updated(before, after, receipt)):
                     self._check()
                     if not receipt:
