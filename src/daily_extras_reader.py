@@ -176,13 +176,14 @@ class ActivitySnapshot:
 
     ``states`` carries only the ordered label texts, so harmless OCR jitter in
     pixel positions cannot prevent two frames from agreeing.  ``ready_points``
-    are the click targets for this particular frame and are excluded from
-    equality for the same reason.
+    and ``done_points`` are excluded from equality. The runner compares these
+    separately with a bounded tolerance before clicking or settling a claim.
     """
 
     kind: str
     ready_points: tuple[tuple[int, int], ...] = field(default=(), compare=False)
     states: tuple[str, ...] = ()
+    done_points: tuple[tuple[int, int], ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True)
@@ -224,6 +225,7 @@ class DailyExtrasReader(RewardsReader):
                for index, (x, y) in enumerate(ready)
                for other_x, other_y in ready[index + 1:]):
             return ActivitySnapshot("unknown", states=states)
+        done = tuple((x, y) for text, x, y in labels if text in ACTIVITY_DONE)
         if not ready:
             if any(text in ACTIVITY_WAITING for text in states):
                 kind = "waiting"
@@ -231,8 +233,8 @@ class DailyExtrasReader(RewardsReader):
                 kind = "done"
             else:
                 kind = "unknown"
-            return ActivitySnapshot(kind, states=states)
-        return ActivitySnapshot("ready", ready_points=tuple(ready), states=states)
+            return ActivitySnapshot(kind, states=states, done_points=done)
+        return ActivitySnapshot("ready", ready_points=tuple(ready), states=states, done_points=done)
 
     def mail(self, image):
         """Read the mailbox from its header/footer templates and claim-all tone."""
