@@ -26,6 +26,15 @@ TIERS = ("I", "II", "III", "IV", "V")
 # centres on the 1920x1080 reference frame.
 DIFFICULTY_CENTERS = (165, 450, 735, 1020, 1305)
 DIFFICULTY_Y = 981
+# Relative to each tab's center on the 1920x1080 reference frame.  Unlocked
+# tabs render both a bright left Roman numeral and a bright right "难度 X"
+# caption; locked tabs darken the numeral and swap the caption for a padlock.
+# Keeping both checks inside these tight boxes prevents bright lobby floor
+# edges or particles from making locked tabs (especially III and IV) look open.
+DIFFICULTY_NUMERAL_BOX = (-95, 950, -35, 992)
+DIFFICULTY_CAPTION_BOX = (-35, 955, 65, 998)
+DIFFICULTY_BRIGHT_THRESHOLD = 160
+DIFFICULTY_MIN_BRIGHT_PIXELS = 150
 PARTY_CENTERS = (1489, 1608, 1705, 1806)
 RECOMMENDED_TAB_POINT = (1778, 810)
 RECOMMENDED_TAB_BOX = (1680, 760, 1900, 870)
@@ -118,6 +127,7 @@ REGISTER_TITLE = (1430, 97, 1650, 138)
 REGISTER_DIFFICULTY = (1430, 132, 1565, 174)
 REGISTER_BUTTON = (1539, 953, 1742, 1026)
 REGISTER_BUTTON_WINGS = ((1510, 970, 1575, 1006), (1700, 970, 1765, 1006))
+REGISTER_UNLOCK_NOTICE = (1430, 965, 1860, 1015)
 ROOM_HUD = (30, 108, 395, 281)
 ROOM_HUD_LINE = (28, 235, 410, 280)
 ROOM_HUD_TIGHT = (30, 240, 290, 275)
@@ -395,13 +405,25 @@ def target_tier(mode: str, highest: str | None, offset: int = 1) -> str | None:
 
 
 def _difficulty_available(frame, center: int) -> bool:
-    """A difficulty tab is available only when its tab light is visible.
+    """A difficulty tab is available only when both numeral and caption are lit.
 
-    Locked tabs replace the caption with a dim padlock; OCR can drop the
-    caption (and confuses II with III), so the tab brightness decides.
+    Locked tabs darken the left Roman numeral and replace the right "难度 X"
+    caption with a dim padlock.  Checking only one wide box let bright lobby
+    floor edges and particles leak through locked tabs (III/IV) and caused
+    ``mode="highest"`` to click a locked difficulty.
     """
-    patch = frame[940:1015, center - 90:center + 90, :3]
-    return int((patch.min(axis=2) > 160).sum()) >= 100
+    num_l, num_t, num_r, num_b = DIFFICULTY_NUMERAL_BOX
+    cap_l, cap_t, cap_r, cap_b = DIFFICULTY_CAPTION_BOX
+    numeral = frame[num_t:num_b, center + num_l:center + num_r, :3]
+    caption = frame[cap_t:cap_b, center + cap_l:center + cap_r, :3]
+    if numeral.size == 0 or caption.size == 0:
+        return False
+    num_bright = int((numeral.min(axis=2) > DIFFICULTY_BRIGHT_THRESHOLD).sum())
+    cap_bright = int((caption.min(axis=2) > DIFFICULTY_BRIGHT_THRESHOLD).sum())
+    return (
+        num_bright >= DIFFICULTY_MIN_BRIGHT_PIXELS
+        and cap_bright >= DIFFICULTY_MIN_BRIGHT_PIXELS
+    )
 
 
 def _selected_difficulty(frame, available: list[str]) -> str | None:
@@ -556,6 +578,12 @@ def registration_action(
         if button:
             break
     if not button:
+        notice = view.text(REGISTER_UNLOCK_NOTICE, scale=2)
+        if "解锁" in notice:
+            return HotelAction(
+                "stop",
+                f"目标难度 {wanted} 尚未解锁或无法确认，已停止（未入住）。",
+            )
         return None
     # The gold button has an animation; verify bright wings on both sides
     # instead of trusting OCR alone.
