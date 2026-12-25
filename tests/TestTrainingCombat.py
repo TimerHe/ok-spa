@@ -1,7 +1,7 @@
 """Offline tests for automatic training combat, without sending real input."""
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, Mock, patch
 
 import cv2
 import numpy as np
@@ -9,7 +9,7 @@ import numpy as np
 from src.activity_nav import load_templates, make_hit
 from src.combat_input import CombatInputCoordinator
 from src.training_combat import AttackHold, CombatPolicy, CombatState, combat_state
-from src.training_flow import Scene, TrainingFlow
+from src.training_flow import EXERCISE, Scene, TrainingFlow, recognize
 
 
 class FakeClock:
@@ -106,6 +106,58 @@ class TestCombatVision(unittest.TestCase):
         template = load_templates()["combat_e_lit"]
         incomplete[845:845 + template.shape[0], 1784:1784 + template.shape[1]] = template
         self.assertIsNone(combat_state(incomplete, make_hit(incomplete)))
+
+    @staticmethod
+    def spaced_goal(dx=0):
+        frame = blank_combat_frame(dx=dx)
+        # Scale only the existing goal template to reproduce the spacing mismatch.
+        goal = cv2.resize(load_templates()["combat_objective"], None, fx=1.03, fy=1.03)
+        frame[254:254 + goal.shape[0], 77:77 + goal.shape[1]] = goal
+        return frame
+
+    @staticmethod
+    def read_exercise_goal(frame, task, hit):
+        task.ocr.reset_mock()
+        view = recognize(frame, task, hit, in_run=True, target=EXERCISE)
+        task.ocr.assert_called_once_with(frame=ANY, threshold=.80, log=False, screenshot=False)
+        return view
+
+    def test_exercise_requires_one_complete_unfinished_goal(self):
+        for dx in (0, 60):
+            frame = self.spaced_goal(dx)
+            hit = make_hit(frame)
+            self.assertIsNone(combat_state(frame, hit))
+            word = SimpleNamespace(x=120, y=45, width=540, height=75)
+            task = SimpleNamespace(ocr=Mock(return_value=[word]))
+            for count in (0, 9):
+                word.name = f"击败所有敌人：{count}/10"
+                view = self.read_exercise_goal(frame, task, hit)
+                self.assertEqual(view.page, "battle")
+                self.assertEqual(view.exercise_count, count)
+                self.assertIsNotNone(combat_state(frame, hit, exercise_count=count))
+            for text in ("击败所有敌人:10/10", "击败所有敌人:0/1", "击败所有敌人"):
+                word.name = text
+                self.assertNotEqual(self.read_exercise_goal(frame, task, hit).page, "battle")
+            word.name = "击败所有敌人:0/10"
+            task.ocr.return_value = [word, word]
+            self.assertNotEqual(self.read_exercise_goal(frame, task, hit).page, "battle")
+            frame[510:670, 1750:] = 0
+            self.assertIsNone(combat_state(frame, make_hit(frame), exercise_count=0))
+
+    def test_exercise_does_not_read_goals_outside_the_timed_hud(self):
+        word = SimpleNamespace(name="击败所有敌人:9/10", x=120, y=45, width=540, height=75)
+        task = SimpleNamespace(ocr=Mock(return_value=[word]))
+        frame = self.spaced_goal()
+        view = recognize(frame, task, make_hit(frame), in_run=True, target="腐化实验")
+        self.assertNotEqual(view.page, "battle")
+        for roi in (np.s_[140:214, 870:999], np.s_[870:928, 1740:1855]):
+            missing = frame.copy()
+            missing[roi] = 0
+            view = recognize(missing, task, make_hit(missing), in_run=True, target=EXERCISE)
+            self.assertNotEqual(view.page, "battle")
+        task.ocr.assert_not_called()
+        task.ocr.side_effect = RuntimeError("OCR unavailable")
+        self.assertEqual(self.read_exercise_goal(frame, task, make_hit(frame)).page, "unknown")
 
     def test_weekly_objective_only_counts_in_weekly_combat(self):
         frame = blank_combat_frame(weekly_objective=True, e_lit=True)
