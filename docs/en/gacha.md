@@ -1,9 +1,9 @@
 # Gacha Analysis
 
-**Gacha Analysis** is a standalone local statistics page in the sidebar, not an ok-script automation task. It never starts the game, sends input, or changes game state. It can read the in-game Break Records of a signed-in China mainland client, or import existing JSON; all figures come from the records currently available.
+**Gacha Analysis** is a standalone local statistics page in the sidebar, not an ok-script automation task. It never starts the game, sends input, or changes game state. It can read the in-game Break Records of a signed-in China mainland or Global client, or import existing JSON; all figures come from the records currently available.
 
 !!! info "Scope"
-    Syncing targets the **Windows China mainland client**. The client must be installed and have been signed in on this PC. The game does not need to stay on a particular screen: the page does not read game frames. Syncing may fail when the official login state expires, the client or API changes, or the network is unavailable; sign in to the game again or retry later. Importing does not require the client.
+    Syncing targets the **Windows China mainland and Global clients**. The client must be installed and have been signed in on this PC. For the Global client, the server cluster (`asia` / `na` / `eu` / `hmt`) is detected from game network logs or local browser history; when both CN and Global clients are installed, the most recently signed-in client is used first (and `SILVER_PALACE_GAME` / `SILVER_PALACE_GACHA_REGION` can override discovery). The game does not need to stay on a particular screen: the page does not read game frames. Syncing may fail when the official login state expires, the client or API changes, or the network is unavailable; sign in to the game again or retry later. Importing does not require the client.
 
 ## Display
 
@@ -15,7 +15,7 @@ The icons, colors, and progress bars only make existing records easier to read. 
 
 ## Getting records
 
-- **Sync official records** runs only after you click the button. The page reads login information saved by the installed official client, asks the official China mainland login and gacha services for Break Records from the five known pools, and merges them into local storage. Login tokens stay in memory only during the sync: they are not written to record files, shown in the UI, or logged. This page does not send records to NekoGame or another third party.
+- **Sync official records** runs only after you click the button. The page reads login information saved by the installed official client, asks the matching official login and gacha services (China mainland or Global) for Break Records from the five known pools, and merges them into local storage. Login tokens stay in memory only during the sync: they are not written to record files, shown in the UI, or logged. This page does not send records to NekoGame or another third party.
 - **A sync can partly succeed**: if one pool fails, results from the other successful pools are kept and the failed pools are listed. The account's local file is not replaced until the sync result is ready. Cancelling on the page discards the in-progress result and leaves the previous records unchanged.
 - **Import JSON** accepts files exported by this page, NekoGame-style packages, silverpalace UIGF-style packages, and a bare row list when the currently selected account can supply a fallback UID. The file must be UTF-8 JSON of at most 20 MiB. Invalid structure, conflicting fields, or a missing account identifier reject the whole import without changing existing records. Import merges by record ID.
 - **Export JSON** saves the current account's records wherever you choose, with `silver_palace_gacha.json` as the default file name. Exported files contain personal play data such as the UID, pull times, pools, and results; check them before sharing.
