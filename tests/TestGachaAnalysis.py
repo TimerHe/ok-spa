@@ -280,6 +280,23 @@ class GachaAnalysisTest(unittest.TestCase):
                                         "time": "2026-12-01 10:00:01", "gacha_type": "1001"}], "fallback")
         self.assertEqual((uid, records[0]["pool_id"], records[0]["is_up"]), ("fallback", "1001", False))
 
+    def test_import_accepts_global_english_pool_aliases(self):
+        payload = {"silverpalace": [{"uid": "20001", "list": [
+            {"item_name": "Hero A", "item_type_name": "Character", "rank_type": "5", "is_up": True,
+             "date": "2026-12-25 10:00:00", "card_pool_type": "Limited-Time Repertoire"},
+            {"item_name": "Motive B", "item_type_name": "Motive", "rank_type": "4", "is_up": False,
+             "date": "2026-12-25 10:00:01", "card_pool_type": "standard repertoire"},
+            {"item_name": "Motive C", "item_type_name": "Motive", "rank_type": "5", "is_up": True,
+             "date": "2026-12-25 10:00:02", "card_pool_type": "Limited-Time Monologue"},
+            {"item_name": "Motive D", "item_type_name": "Motive", "rank_type": "4", "is_up": False,
+             "date": "2026-12-25 10:00:03", "card_pool_type": "Standard Monologue"},
+            {"item_name": "Hero E", "item_type_name": "Character", "rank_type": "5", "is_up": False,
+             "date": "2026-12-25 10:00:04", "card_pool_type": "Debut Performance"},
+        ]}]}
+        uid, records = ga.parse_import(payload)
+        self.assertEqual(uid, "20001")
+        self.assertEqual([item["pool_id"] for item in records], ["2001", "1001", "3001", "1002", "4001"])
+
     def test_import_rejects_bad_data_with_readable_errors(self):
         good = {"name": "物品", "rank_type": 5, "is_up": False, "time": "2026-12-01 10:00:00", "gacha_type": "1001"}
         bad_payloads = [

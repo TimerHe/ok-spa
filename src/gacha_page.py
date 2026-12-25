@@ -208,14 +208,14 @@ class GachaPage(CustomTab):
         self.hero = GachaHero(
             _tr("星轨回望", "Starfall Retrospective"),
             _tr(
-                "从《白银之城》国服客户端读取「破幕记录」，或导入 NekoGame / UIGF 风格的 JSON。"
+                "从《白银之城》国服或国际服客户端读取「破幕记录」，或导入 NekoGame / UIGF 风格的 JSON。"
                 "这里只回望已经发生的历史：不估算概率，不把缺失的过去当作 0 垫抽。"
                 "抽卡记录只留在本机，同步只在你点击后开始，本页不会操作游戏。",
-                "Reads the in-game Break Records from the signed-in China mainland Windows client, "
-                "or imports NekoGame / UIGF-style JSON. This page reflects recorded history only: "
-                "no drop probabilities are guessed, and missing earlier records never become zero "
-                "pity. Records stay on this PC, syncing starts only on your click, and this page "
-                "never controls the game.",
+                "Reads the in-game Break Records from the signed-in China mainland or Global "
+                "Windows client, or imports NekoGame / UIGF-style JSON. This page reflects "
+                "recorded history only: no drop probabilities are guessed, and missing earlier "
+                "records never become zero pity. Records stay on this PC, syncing starts only on "
+                "your click, and this page never controls the game.",
             ),
             self.content,
         )

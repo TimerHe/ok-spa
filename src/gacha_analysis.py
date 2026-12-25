@@ -33,10 +33,15 @@ POOL_DEFS: dict[str, dict] = {
 POOL_ORDER = tuple(POOL_DEFS)
 _ALIASES = {
     "2001": "2001", "限时剧目": "2001", "限時劇目": "2001",
+    "limited-time repertoire": "2001", "limited feature": "2001",
     "1001": "1001", "固定剧目": "1001", "固定劇目": "1001",
+    "standard repertoire": "1001", "permanent feature": "1001",
     "3001": "3001", "限时独白": "3001", "限時獨白": "3001",
+    "limited-time monologue": "3001", "limited monologue": "3001",
     "1002": "1002", "固定独白": "1002", "固定獨白": "1002",
+    "standard monologue": "1002", "permanent monologue": "1002",
     "4001": "4001", "首演剧目": "4001", "首演劇目": "4001",
+    "debut performance": "4001", "debut feature": "4001",
 }
 
 
@@ -101,9 +106,9 @@ def _pool_id(row: dict) -> str:
         value = row.get(key)
         if value not in (None, ""):
             text = str(value).strip()
-            return _ALIASES.get(text, text)
+            return _ALIASES.get(text) or _ALIASES.get(text.casefold(), text)
     name = str(row.get("pool_name") or row.get("poolName") or row.get("pool") or "").strip()
-    return _ALIASES.get(name, name)
+    return _ALIASES.get(name) or _ALIASES.get(name.casefold(), name)
 
 
 def _pool_definition(pool_id: str, row: dict | None = None) -> dict:

@@ -1,5 +1,8 @@
 import json
+import os
 import random
+import struct
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -222,6 +225,169 @@ class TestSilverGachaApi(unittest.TestCase):
         self.assertEqual([error["pool_id"] for error in result.errors], ["2001"])
         self.assertEqual(len(result.records), 4)
         self.assertEqual(result.records[0]["pool_id"], "1001")
+
+    def test_global_session_authorize_and_redirect_use_global_endpoints(self):
+        session = _session(
+            server_id="976",
+            channel_name="email",
+            client_edition="global",
+            region="asia",
+            gacha_host="pd-release-asia-gacha.silverpalacegame.com",
+            authorize_url=api.GLOBAL_SDK_AUTHORIZE_URL,
+            dc_app_id=api.GLOBAL_SDK_DC_APP_ID,
+        )
+        _, headers, _ = api.build_authorize_request(session)
+        self.assertEqual(headers["Lys-DcAppId"], api.GLOBAL_SDK_DC_APP_ID)
+        url = api.build_redirect_url(session, "ticket", "2001", 1700000000)
+        parsed = urlparse(url)
+        query = parse_qs(parsed.query)
+        self.assertEqual(parsed.netloc, "pd-release-asia-gacha.silverpalacegame.com")
+        self.assertEqual(query["region"], ["asia"])
+        self.assertEqual(query["world_id"], ["976"])
+
+    @patch.object(api, "get_pool_token", return_value="pool-token")
+    @patch.object(api, "authorize", return_value="ticket")
+    def test_fetch_pool_uses_session_gacha_host(self, _authorize, _token):
+        session = _session(
+            client_edition="global",
+            region="na",
+            gacha_host="pd-release-na-gacha.silverpalacegame.com",
+            authorize_url=api.GLOBAL_SDK_AUTHORIZE_URL,
+            dc_app_id=api.GLOBAL_SDK_DC_APP_ID,
+        )
+        opener = _FakeOpener([_FakeResponse(200, _payload({"log_data": [], "next_cursor": ""}))])
+        rows = api.fetch_pool(
+            session, "2001", opener=opener, sleep=lambda _: None, rng=random.Random(3),
+        )
+        self.assertEqual(rows, [])
+        self.assertEqual(len(opener.urls), 1)
+        self.assertEqual(urlparse(opener.urls[0]).netloc, "pd-release-na-gacha.silverpalacegame.com")
+
+    def test_detect_client_edition_and_global_region_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "Silver Palace"
+            cn_data = root / "SilverPalace" / "Saved" / "HeSDK" / "Data"
+            glb_data = root / "SilverPalace" / "Saved" / "HeSDKGlobal" / "Data"
+            cn_data.mkdir(parents=True)
+            glb_data.mkdir(parents=True)
+            self.assertEqual(api.detect_client_edition(root, cn_data), "cn")
+            self.assertEqual(api.detect_client_edition(root, glb_data), "global")
+
+            # Without logs or webcache, known world_id falls back and unknown returns empty.
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("SILVER_PALACE_GACHA_REGION", None)
+                self.assertEqual(api.detect_global_region(glb_data, server_id="976"), "asia")
+                self.assertEqual(api.detect_global_region(glb_data, server_id="9999"), "")
+
+                # Webcache History matches world_id when logs are absent, and
+                # ignores entries whose world_id belongs to a different server.
+                history = root / "SilverPalace" / "Saved" / "webcache_6613" / "Default" / "History"
+                history.parent.mkdir(parents=True)
+                history.write_bytes(
+                    b"prefix https://pd-release-eu-gacha.silverpalacegame.com/gacha/redirect?"
+                    b"region=eu&world_id=888&sign=abc suffix"
+                )
+                self.assertEqual(api.detect_global_region(glb_data, server_id="888"), "eu")
+                self.assertEqual(api.detect_global_region(glb_data, server_id="976"), "asia")
+                self.assertEqual(api.detect_global_region(glb_data, server_id="9999"), "")
+
+                # netsilver log takes precedence over older webcache history.
+                logs_dir = root / "SilverPalace" / "Saved" / "Logs"
+                logs_dir.mkdir(parents=True)
+                (logs_dir / "netsilver_20261225.log").write_text(
+                    "Connected to pd-release-na-gatesvr02.silverpalacegame.com:30025\n",
+                    encoding="utf-8",
+                )
+                self.assertEqual(api.detect_global_region(glb_data, server_id="888"), "na")
+
+            # Explicit environment variable overrides detected region.
+            with patch.dict(os.environ, {"SILVER_PALACE_GACHA_REGION": "hmt"}):
+                self.assertEqual(api.detect_global_region(glb_data, server_id="888"), "hmt")
+
+    def test_discover_game_roots_prefers_recent_client_and_respects_env(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cn_root = Path(tmp) / "CN" / "Silver Palace"
+            glb_root = Path(tmp) / "GLB" / "Silver Palace"
+            cn_data = cn_root / "SilverPalace" / "Saved" / "HeSDK" / "Data"
+            glb_data = glb_root / "SilverPalace" / "Saved" / "HeSDKGlobal" / "Data"
+            for data_dir, mtime in ((cn_data, 1000.0), (glb_data, 2000.0)):
+                data_dir.mkdir(parents=True)
+                kv_file = data_dir / "HeSDK"
+                kv_file.write_bytes(b"12345678")
+                (data_dir / "HeSDK.crc").write_bytes(b"12345678")
+                os.utime(kv_file, (mtime, mtime))
+
+            with patch.object(api, "_binding_candidates", return_value=[cn_root, glb_root]), \
+                    patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("SILVER_PALACE_GAME", None)
+                roots = api.discover_game_roots()
+            self.assertEqual([r[1] for r in roots], [glb_data.resolve(), cn_data.resolve()])
+
+            with patch.object(api, "_binding_candidates", return_value=[cn_root, glb_root]), \
+                    patch.dict(os.environ, {"SILVER_PALACE_GAME": str(cn_root)}):
+                roots = api.discover_game_roots()
+            self.assertEqual([r[1] for r in roots], [cn_data.resolve(), glb_data.resolve()])
+
+    def test_load_session_global_configures_endpoints_and_rejects_unknown_region(self):
+        def encode_varint(n: int) -> bytes:
+            out = bytearray()
+            while True:
+                b = n & 0x7F
+                n >>= 7
+                if n:
+                    out.append(b | 0x80)
+                else:
+                    out.append(b)
+                    return bytes(out)
+
+        def encode_kv(entries: dict[str, str]) -> tuple[bytes, bytes]:
+            body = bytearray(encode_varint(len(entries)))
+            for key, value in entries.items():
+                kb = key.encode("utf-8")
+                vb = value.encode("utf-8")
+                vfield = encode_varint(len(vb)) + vb
+                body.extend(encode_varint(len(kb)) + kb + encode_varint(len(vfield)) + vfield)
+            kv = struct.pack("<I", len(body)) + bytes(body)
+            crc = struct.pack("<II", 0, 1)
+            return kv, crc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "SilverPalaceLauncherGlobal" / "Silver Palace"
+            data_dir = root / "SilverPalace" / "Saved" / "HeSDKGlobal" / "Data"
+            data_dir.mkdir(parents=True)
+            kv, crc = encode_kv({
+                "HeSDKAccount.HeSDKUserInfo_onekey": "encrypted",
+                "HeSDKUserInfo.HeSDKGameServerId": "7777",
+                "HeSDKUserInfo.HeSDKGameRoleId": "role42",
+                "HeSDKUserInfo.HeSDKGameUserId": "user42",
+                "HeSDKMetaInfo.LastVersion": "1.0.1.0",
+            })
+            (data_dir / "HeSDK").write_bytes(kv)
+            (data_dir / "HeSDK.crc").write_bytes(crc)
+            fake_user = {"ChannelToken": "ctok", "HeiToken": "htok", "ChannelName": "email"}
+
+            with patch.object(api, "decrypt_session_value", return_value=fake_user), \
+                    patch.object(api, "read_device_udid", return_value="udid-global") as udid_mock, \
+                    patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("SILVER_PALACE_GACHA_REGION", None)
+                with self.assertRaises(api.SilverGachaError) as caught:
+                    api.load_session(roots=[root])
+                self.assertEqual(caught.exception.code, "no_region")
+                udid_mock.assert_called_with("global")
+
+                logs_dir = root / "SilverPalace" / "Saved" / "Logs"
+                logs_dir.mkdir(parents=True)
+                (logs_dir / "netsilver_20261225.log").write_text(
+                    "Connected to pd-release-eu-gatesvr01.silverpalacegame.com:30030\n",
+                    encoding="utf-8",
+                )
+                session = api.load_session(roots=[root])
+                self.assertEqual(session.client_edition, "global")
+                self.assertEqual(session.region, "eu")
+                self.assertEqual(session.gacha_host, "pd-release-eu-gacha.silverpalacegame.com")
+                self.assertEqual(session.authorize_url, api.GLOBAL_SDK_AUTHORIZE_URL)
+                self.assertEqual(session.dc_app_id, api.GLOBAL_SDK_DC_APP_ID)
+                self.assertEqual(session.role_id, "role42")
 
 
 if __name__ == "__main__":

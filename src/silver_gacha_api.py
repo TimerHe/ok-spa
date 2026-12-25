@@ -1,4 +1,4 @@
-"""Read Silver Palace gacha history from the official CN Windows service.
+"""Read Silver Palace gacha history from the official CN or Global Windows service.
 
 The request flow follows the public behaviour documented by the NekoGame
 project, but this is an independent Python implementation. A sync is only
@@ -36,6 +36,25 @@ SDK_AUTHORIZE_URL = "https://loginapi.leyuansu.com/v3/api/v3/passport/authorize"
 SDK_DC_APP_ID = "silver_pccn_prod"
 GACHA_HOST = "pd-release-cn-gacha.happyelement.com.cn"
 GACHA_LIST_PATH = "/server/index.php/gacha/get_list"
+
+GLOBAL_SDK_AUTHORIZE_URL = "https://login.elementagames.com/v3/api/v3/passport/authorize"
+GLOBAL_SDK_DC_APP_ID = "silver_pcglb_prod"
+GLOBAL_GACHA_HOST_TEMPLATE = "pd-release-{region}-gacha.silverpalacegame.com"
+GLOBAL_REGIONS = ("asia", "na", "eu", "hmt")
+KNOWN_GLOBAL_WORLD_REGIONS: dict[str, str] = {
+    "976": "asia",
+}
+
+CN_LAUNCHER_NAME = "SilverPalaceLauncherCN"
+GLOBAL_LAUNCHER_NAME = "SilverPalaceLauncherGlobal"
+
+_GLOBAL_GATESVR_RE = re.compile(
+    r"pd-release-(asia|na|eu|hmt)-gatesvr\d*\.silverpalacegame\.com", re.IGNORECASE
+)
+_GLOBAL_GACHA_REDIRECT_RE = re.compile(
+    rb"pd-release-(asia|na|eu|hmt)-gacha\.silverpalacegame\.com/gacha/redirect\?([^\x00-\x1f\s\"'<>]{1,1024})",
+    re.IGNORECASE,
+)
 
 # These are application protocol constants, not user credentials. They are
 # needed to talk to the same official endpoint as the game's web tools.
@@ -76,6 +95,11 @@ class LoginSession:
     data_dir: Path
     channel_token: str = field(repr=False)
     hei_token: str = field(repr=False)
+    client_edition: str = "cn"
+    region: str = "cn"
+    gacha_host: str = GACHA_HOST
+    authorize_url: str = SDK_AUTHORIZE_URL
+    dc_app_id: str = SDK_DC_APP_ID
 
     def wipe(self) -> None:
         self.channel_token = ""
@@ -160,7 +184,7 @@ def unprotect_dpapi(blob: bytes) -> bytes:
     """Decrypt a current-Windows-user DPAPI blob without a child process."""
 
     if os.name != "nt":
-        raise SilverGachaError("仅支持在 Windows 上读取《白银之城》国服登录态。", "platform")
+        raise SilverGachaError("仅支持在 Windows 上读取《白银之城》登录态。", "platform")
     crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     crypt32.CryptUnprotectData.argtypes = [
@@ -214,6 +238,22 @@ def decrypt_session_value(data_dir: Path, value: bytes) -> dict:
         ) from exc
 
 
+def _binding_paths_from_appdata(appdata: str, launcher_name: str) -> list[Path]:
+    binding = Path(appdata) / launcher_name / "game_install_binding.conf.dat"
+    paths: list[Path] = []
+    try:
+        # The binding file is one JSON document followed by a checksum line.
+        payload = json.loads(binding.read_text(encoding="utf-8-sig").splitlines()[0])
+        for item in payload if isinstance(payload, list) else [payload]:
+            if isinstance(item, dict):
+                value = item.get("SilverPalacerPath") or item.get("gamePath") or item.get("path")
+                if value:
+                    paths.append(Path(str(value)))
+    except (OSError, ValueError, TypeError, IndexError):
+        pass
+    return paths
+
+
 def _binding_candidates() -> list[Path]:
     paths: list[Path] = []
     configured = os.environ.get("SILVER_PALACE_GAME", "").strip().strip('"')
@@ -221,21 +261,18 @@ def _binding_candidates() -> list[Path]:
         paths.append(Path(configured))
     appdata = os.environ.get("APPDATA")
     if appdata:
-        binding = Path(appdata) / "SilverPalaceLauncherCN" / "game_install_binding.conf.dat"
-        try:
-            # The binding file is one JSON document followed by a checksum line.
-            payload = json.loads(binding.read_text(encoding="utf-8-sig").splitlines()[0])
-            for item in payload if isinstance(payload, list) else [payload]:
-                if isinstance(item, dict):
-                    value = item.get("SilverPalacerPath") or item.get("gamePath") or item.get("path")
-                    if value:
-                        paths.append(Path(str(value)))
-        except (OSError, ValueError, TypeError):
-            pass
+        for launcher_name in (CN_LAUNCHER_NAME, GLOBAL_LAUNCHER_NAME):
+            paths.extend(_binding_paths_from_appdata(appdata, launcher_name))
+    for env_name in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        base = os.environ.get(env_name)
+        if not base:
+            continue
+        for launcher_name in (CN_LAUNCHER_NAME, GLOBAL_LAUNCHER_NAME):
+            paths.append(Path(base) / launcher_name / "Silver Palace")
     for drive in ("C:/", "D:/", "E:/"):
         paths.extend([
-            Path(drive) / "SilverPalaceLauncherCN" / "Silver Palace",
-            Path(drive) / "SilverPalaceLauncherCN" / "Silver Palace",
+            Path(drive) / CN_LAUNCHER_NAME / "Silver Palace",
+            Path(drive) / GLOBAL_LAUNCHER_NAME / "Silver Palace",
             Path(drive) / "Silver Palace",
         ])
     return paths
@@ -262,9 +299,23 @@ def find_data_dir(root: Path) -> Path | None:
     return None
 
 
+def _data_dir_mtime(data_dir: Path) -> float:
+    try:
+        return (data_dir / "HeSDK").stat().st_mtime
+    except OSError:
+        return 0.0
+
+
 def discover_game_roots() -> list[tuple[Path, Path]]:
     found: list[tuple[Path, Path]] = []
     seen: set[Path] = set()
+    configured = os.environ.get("SILVER_PALACE_GAME", "").strip().strip('"')
+    configured_resolved: Path | None = None
+    if configured:
+        try:
+            configured_resolved = Path(configured).expanduser().resolve()
+        except OSError:
+            configured_resolved = None
     for candidate in _binding_candidates():
         try:
             root = candidate.expanduser().resolve()
@@ -274,14 +325,126 @@ def discover_game_roots() -> list[tuple[Path, Path]]:
         if data_dir and data_dir not in seen:
             seen.add(data_dir)
             found.append((root, data_dir))
+    # Keep an explicitly configured SILVER_PALACE_GAME first; otherwise prefer
+    # the most recently signed-in client when both CN and Global are installed.
+    if len(found) > 1:
+        pinned = [item for item in found if configured_resolved is not None and item[0] == configured_resolved]
+        rest = [item for item in found if item not in pinned]
+        rest.sort(key=lambda item: _data_dir_mtime(item[1]), reverse=True)
+        found = pinned + rest
     return found
 
 
-def read_device_udid() -> str:
+def is_global_data_dir(data_dir: Path) -> bool:
+    return data_dir.parent.name.casefold() == "hesdkglobal"
+
+
+def detect_client_edition(root: Path, data_dir: Path) -> str:
+    """Return ``'global'`` or ``'cn'`` for a discovered HeSDK data directory."""
+
+    if is_global_data_dir(data_dir):
+        return "global"
+    if data_dir.parent.name.casefold() == "hesdk":
+        return "cn"
+    saved_dir = data_dir.parent.parent
+    launch_env = saved_dir / "Env" / "LaunchEnv.ini"
+    try:
+        if "glb_release" in launch_env.read_text(encoding="utf-8", errors="ignore").casefold():
+            return "global"
+    except OSError:
+        pass
+    game_conf = root / "SDKGamedata" / "Version" / "game.conf.dat"
+    try:
+        if "glb_release" in game_conf.read_text(encoding="utf-8", errors="ignore").casefold():
+            return "global"
+    except OSError:
+        pass
+    return "cn"
+
+
+def global_gacha_host(region: str) -> str:
+    normalized = str(region or "").strip().lower()
+    if normalized not in GLOBAL_REGIONS:
+        raise SilverGachaError(f"不支持的国际服大区：{region}", "no_region", fatal=True)
+    return GLOBAL_GACHA_HOST_TEMPLATE.format(region=normalized)
+
+
+def _region_from_netsilver_logs(saved_dir: Path) -> str:
+    logs_dir = saved_dir / "Logs"
+    if not logs_dir.is_dir():
+        return ""
+    try:
+        candidates = sorted(
+            logs_dir.glob("netsilver_*.log"),
+            key=lambda path: path.stat().st_mtime,
+            reverse=True,
+        )
+    except OSError:
+        return ""
+    for log_path in candidates[:5]:
+        try:
+            text = log_path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        matches = _GLOBAL_GATESVR_RE.findall(text)
+        if matches:
+            return matches[-1].lower()
+    return ""
+
+
+def _region_from_webcache_history(saved_dir: Path, server_id: str = "") -> str:
+    try:
+        histories = sorted(
+            saved_dir.glob("webcache_*/Default/History"),
+            key=lambda path: path.stat().st_mtime,
+            reverse=True,
+        )
+    except OSError:
+        return ""
+    fallback = ""
+    target_world = str(server_id or "").strip().encode("ascii", errors="ignore")
+    for history_path in histories[:3]:
+        try:
+            raw = history_path.read_bytes()
+        except OSError:
+            continue
+        for match in _GLOBAL_GACHA_REDIRECT_RE.finditer(raw):
+            region = match.group(1).decode("ascii", errors="ignore").lower()
+            query_bytes = match.group(2)
+            world_match = re.search(rb"(?:^|&)world_id=([0-9A-Za-z_-]+)(?:&|$)", query_bytes)
+            if target_world and world_match:
+                if world_match.group(1) == target_world:
+                    return region
+            else:
+                fallback = region
+    return fallback
+
+
+def detect_global_region(data_dir: Path, server_id: str = "") -> str:
+    """Resolve the Global server cluster (``asia``, ``na``, ``eu``, ``hmt``)."""
+
+    override = os.environ.get("SILVER_PALACE_GACHA_REGION", "").strip().lower()
+    if override in GLOBAL_REGIONS:
+        return override
+    saved_dir = data_dir.parent.parent
+    region = _region_from_netsilver_logs(saved_dir)
+    if region in GLOBAL_REGIONS:
+        return region
+    region = _region_from_webcache_history(saved_dir, server_id=server_id)
+    if region in GLOBAL_REGIONS:
+        return region
+    mapped = KNOWN_GLOBAL_WORLD_REGIONS.get(str(server_id or "").strip())
+    if mapped in GLOBAL_REGIONS:
+        return mapped
+    return ""
+
+
+def read_device_udid(client_edition: str = "cn") -> str:
+    launcher_name = GLOBAL_LAUNCHER_NAME if client_edition == "global" else CN_LAUNCHER_NAME
     keys = (
-        (winreg.HKEY_LOCAL_MACHINE, r"Software\Happyelements\SilverPalaceLauncherCN"),
-        (winreg.HKEY_LOCAL_MACHINE, r"Software\WOW6432Node\Happyelements\SilverPalaceLauncherCN"),
-        (winreg.HKEY_CURRENT_USER, r"Software\Happyelements\SilverPalaceLauncherCN"),
+        (winreg.HKEY_LOCAL_MACHINE, rf"Software\Happyelements\{launcher_name}"),
+        (winreg.HKEY_LOCAL_MACHINE, rf"Software\WOW6432Node\Happyelements\{launcher_name}"),
+        (winreg.HKEY_CURRENT_USER, rf"Software\Happyelements\{launcher_name}"),
     )
     for hive, key_path in keys:
         try:
@@ -305,9 +468,10 @@ def load_session(roots: Iterable[Path] | None = None) -> LoginSession:
         locations = discover_game_roots()
     if not locations:
         raise SilverGachaError(
-            "未找到《白银之城》国服客户端或游戏登录数据。请先启动游戏并登录一次。", "not_found"
+            "未找到《白银之城》客户端或游戏登录数据。请先启动游戏并登录一次。", "not_found"
         )
     root, data_dir = locations[0]
+    edition = detect_client_edition(root, data_dir)
     try:
         kv = (data_dir / "HeSDK").read_bytes()
         crc = (data_dir / "HeSDK.crc").read_bytes()
@@ -324,20 +488,41 @@ def load_session(roots: Iterable[Path] | None = None) -> LoginSession:
     hei_token = str(user.get("HeiToken") or "")
     if not channel_token or not hei_token:
         raise SilverGachaError("本地登录会话缺少令牌，请重新启动游戏登录。", "no_login", fatal=True)
-    udid = read_device_udid()
+    udid = read_device_udid(edition)
     if not udid:
-        raise SilverGachaError("读不到启动器的 DeviceUDID（注册表 SilverPalaceLauncherCN）。", "no_device")
+        launcher_name = GLOBAL_LAUNCHER_NAME if edition == "global" else CN_LAUNCHER_NAME
+        raise SilverGachaError(f"读不到启动器的 DeviceUDID（注册表 {launcher_name}）。", "no_device")
     server_id = kv_string(items.get("HeSDKUserInfo.HeSDKGameServerId")) or str(user.get("ServerId") or "")
     role_id = kv_string(items.get("HeSDKUserInfo.HeSDKGameRoleId"))
     user_id = kv_string(items.get("HeSDKUserInfo.HeSDKGameUserId")) or str(user.get("SdkUid") or "")
     if not server_id or not role_id or not user_id:
         raise SilverGachaError("本地登录数据里缺少角色/区服信息，请进入游戏后再试。", "no_role", fatal=True)
+    if edition == "global":
+        region = detect_global_region(data_dir, server_id=server_id)
+        if not region:
+            raise SilverGachaError(
+                "无法确定国际服所在大区（asia/na/eu/hmt），请先进入游戏一次或在游戏内打开一次「破幕记录」后重试。",
+                "no_region",
+                fatal=True,
+            )
+        gacha_host = global_gacha_host(region)
+        authorize_url = GLOBAL_SDK_AUTHORIZE_URL
+        dc_app_id = GLOBAL_SDK_DC_APP_ID
+        default_channel = "email"
+    else:
+        region = "cn"
+        gacha_host = GACHA_HOST
+        authorize_url = SDK_AUTHORIZE_URL
+        dc_app_id = SDK_DC_APP_ID
+        default_channel = "mobile"
     return LoginSession(
         server_id=server_id, role_id=role_id, user_id=user_id,
-        channel_name=str(user.get("ChannelName") or "mobile"),
+        channel_name=str(user.get("ChannelName") or default_channel),
         game_version=kv_string(items.get("HeSDKMetaInfo.LastVersion")) or "1.0.0.0",
         nickname=str(user.get("Nickname") or ""), udid=udid,
         root=root, data_dir=data_dir, channel_token=channel_token, hei_token=hei_token,
+        client_edition=edition, region=region, gacha_host=gacha_host,
+        authorize_url=authorize_url, dc_app_id=dc_app_id,
     )
 
 
@@ -367,7 +552,7 @@ def build_authorize_request(session: LoginSession) -> tuple[str, dict[str, str],
         "lys-request-base64encoded": "true", "sdk-udid": session.udid,
         "sdk-appid": "silver", "sdk-channelname": session.channel_name or "mobile",
         "sdk-gameversion": session.game_version, "sdk-platform": "windows",
-        "Lys-TraceId": _random_hex(16), "Lys-DcAppId": SDK_DC_APP_ID,
+        "Lys-TraceId": _random_hex(16), "Lys-DcAppId": session.dc_app_id or SDK_DC_APP_ID,
         "Lys-SessionId": _random_hex(16).upper(), "Lys-PageSource": "login",
     }
     return base64.b64encode(nonce + encrypted).decode("ascii"), headers, key
@@ -396,7 +581,8 @@ def _http_request(
 def authorize(session: LoginSession) -> str:
     payload, headers, key = build_authorize_request(session)
     status, _, body = _http_request(
-        SDK_AUTHORIZE_URL, headers=headers, data=payload.encode("ascii"), timeout=20
+        session.authorize_url or SDK_AUTHORIZE_URL,
+        headers=headers, data=payload.encode("ascii"), timeout=20,
     )
     if status == 0:
         raise SilverGachaError("无法连接 HeSDK 登录服务，请检查网络连接。", "network")
@@ -406,7 +592,13 @@ def authorize(session: LoginSession) -> str:
         raise SilverGachaError(
             f"HeSDK 返回异常（HTTP {status}），请稍后重试。", "api"
         ) from exc
-    if not isinstance(outer, dict) or int(outer.get("code") or 0) != 0:
+    code = None
+    if isinstance(outer, dict) and outer.get("code") is not None and not isinstance(outer.get("code"), bool):
+        try:
+            code = int(outer.get("code"))
+        except (TypeError, ValueError):
+            code = None
+    if code != 0:
         raise SilverGachaError("登录态验证失败，请重新启动游戏并登录后再试。", "auth", fatal=True)
     try:
         raw = base64.b64decode(str(outer.get("data") or ""), validate=True)
@@ -423,15 +615,17 @@ def authorize(session: LoginSession) -> str:
 
 
 def build_redirect_url(session: LoginSession, ticket: str, pool_id: str, timestamp: int) -> str:
+    region = session.region or "cn"
+    gacha_host = session.gacha_host or GACHA_HOST
     params = {
         "inapp": "1", "lang": "c_zh", "packtype": "release", "pool_id": str(pool_id),
-        "region": "cn", "role_id": session.role_id, "ticket": ticket, "timeoffset": "28800",
+        "region": region, "role_id": session.role_id, "ticket": ticket, "timeoffset": "28800",
         "timestamp": str(timestamp), "udid": session.udid,
         "user_id": session.user_id, "world_id": session.server_id,
     }
     formatted = "&".join(f"{name}={urllib.parse.quote(str(value), safe='')}" for name, value in params.items())
     signature = hashlib.md5((formatted + _GACHA_SIGNING_KEY).encode("utf-8")).hexdigest()
-    return f"https://{GACHA_HOST}/gacha/redirect?{formatted}&sign={signature}"
+    return f"https://{gacha_host}/gacha/redirect?{formatted}&sign={signature}"
 
 
 def get_pool_token(session: LoginSession, ticket: str, pool_id: str, timestamp: int | None = None) -> str:
@@ -468,9 +662,10 @@ def fetch_page(
     token: str, page: int, cursor: str, *, opener=None,
     sleep: Callable[[float], None] = time.sleep, rng: random.Random | None = None,
     should_cancel: Callable[[], bool] | None = None,
+    gacha_host: str = GACHA_HOST,
 ) -> dict:
     query = urllib.parse.urlencode({"page": page, "cursor": cursor, "t": int(time.time() * 1000)})
-    url = f"https://{GACHA_HOST}{GACHA_LIST_PATH}?{query}"
+    url = f"https://{gacha_host or GACHA_HOST}{GACHA_LIST_PATH}?{query}"
     rng = rng or random.Random()
     for attempt in range(5):
         _raise_if_cancelled(should_cancel)
@@ -524,7 +719,7 @@ def fetch_pool(
     while True:
         payload = fetch_page(
             token, page, cursor, opener=opener, sleep=sleep, rng=rng,
-            should_cancel=should_cancel,
+            should_cancel=should_cancel, gacha_host=session.gacha_host or GACHA_HOST,
         )
         _raise_if_cancelled(should_cancel)
         data = payload.get("data")
