@@ -1,7 +1,7 @@
 """Offline tests for automatic training combat, without sending real input."""
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 import cv2
 import numpy as np
@@ -9,7 +9,7 @@ import numpy as np
 from src.activity_nav import load_templates, make_hit
 from src.combat_input import CombatInputCoordinator
 from src.training_combat import AttackHold, CombatPolicy, CombatState, combat_state
-from src.training_flow import Scene, TrainingFlow, recognize
+from src.training_flow import EXERCISE, Scene, TrainingFlow, recognize
 
 
 class FakeClock:
@@ -115,6 +115,13 @@ class TestCombatVision(unittest.TestCase):
         frame[254:254 + goal.shape[0], 77:77 + goal.shape[1]] = goal
         return frame
 
+    @staticmethod
+    def read_exercise_goal(frame, task, hit):
+        task.ocr.reset_mock()
+        view = recognize(frame, task, hit, in_run=True, target=EXERCISE)
+        task.ocr.assert_called_once_with(frame=ANY, threshold=.80, log=False, screenshot=False)
+        return view
+
     def test_exercise_requires_one_complete_unfinished_goal(self):
         for dx in (0, 60):
             frame = self.spaced_goal(dx)
@@ -124,16 +131,16 @@ class TestCombatVision(unittest.TestCase):
             task = SimpleNamespace(ocr=Mock(return_value=[word]))
             for count in (0, 9):
                 word.name = f"击败所有敌人：{count}/10"
-                view = recognize(frame, task, hit, in_run=True, target="实战锻炼")
+                view = self.read_exercise_goal(frame, task, hit)
                 self.assertEqual(view.page, "battle")
                 self.assertEqual(view.exercise_count, count)
                 self.assertIsNotNone(combat_state(frame, hit, exercise_count=count))
             for text in ("击败所有敌人:10/10", "击败所有敌人:0/1", "击败所有敌人"):
                 word.name = text
-                self.assertNotEqual(recognize(frame, task, hit, in_run=True).page, "battle")
+                self.assertNotEqual(self.read_exercise_goal(frame, task, hit).page, "battle")
             word.name = "击败所有敌人:0/10"
             task.ocr.return_value = [word, word]
-            self.assertNotEqual(recognize(frame, task, hit, in_run=True).page, "battle")
+            self.assertNotEqual(self.read_exercise_goal(frame, task, hit).page, "battle")
             frame[510:670, 1750:] = 0
             self.assertIsNone(combat_state(frame, make_hit(frame), exercise_count=0))
 
@@ -146,11 +153,11 @@ class TestCombatVision(unittest.TestCase):
         for roi in (np.s_[140:214, 870:999], np.s_[870:928, 1740:1855]):
             missing = frame.copy()
             missing[roi] = 0
-            view = recognize(missing, task, make_hit(missing), in_run=True)
+            view = recognize(missing, task, make_hit(missing), in_run=True, target=EXERCISE)
             self.assertNotEqual(view.page, "battle")
         task.ocr.assert_not_called()
         task.ocr.side_effect = RuntimeError("OCR unavailable")
-        self.assertEqual(recognize(frame, task, make_hit(frame), in_run=True).page, "unknown")
+        self.assertEqual(self.read_exercise_goal(frame, task, make_hit(frame)).page, "unknown")
 
     def test_weekly_objective_only_counts_in_weekly_combat(self):
         frame = blank_combat_frame(weekly_objective=True, e_lit=True)
