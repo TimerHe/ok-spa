@@ -541,6 +541,63 @@ class TestHotelVision(unittest.TestCase):
         wrong_button.texts[vision.REGISTER_BUTTON] = "登记"
         self.assertIsNone(vision.registration_action(wrong_button, mode="lowest"))
 
+    def test_registration_ignores_bright_background_leak_on_locked_tabs(self):
+        view = registration_view(available=("I", "II"), selected="I")
+        # Simulate bright lobby floor edge at the top of locked tab III and
+        # glowing particles/padlock in the centre of locked tabs III and IV.
+        for tier in ("III", "IV"):
+            center = vision.DIFFICULTY_CENTERS[vision.TIERS.index(tier)]
+            view.frame[940:950, center - 30:center + 60] = (230, 230, 230)
+            view.frame[960:990, center - 20:center + 20] = (220, 220, 220)
+        action = vision.registration_action(view, mode="highest")
+        self.assertEqual(
+            (action.kind, action.label, action.point, action.tier),
+            (
+                "click", "选择难度 II",
+                (vision.DIFFICULTY_CENTERS[1], vision.DIFFICULTY_Y), "II",
+            ),
+        )
+        # Only a bright numeral (without caption) or only a bright caption
+        # (without numeral) must still be treated as locked.
+        numeral_only = registration_view(available=("I", "II"), selected="I")
+        center_iii = vision.DIFFICULTY_CENTERS[2]
+        numeral_only.frame[950:992, center_iii - 90:center_iii - 40] = (220, 220, 220)
+        self.assertEqual(
+            vision.registration_action(numeral_only, mode="highest").tier, "II",
+        )
+        caption_only = registration_view(available=("I", "II"), selected="I")
+        caption_only.frame[955:998, center_iii - 30:center_iii + 60] = (220, 220, 220)
+        self.assertEqual(
+            vision.registration_action(caption_only, mode="highest").tier, "II",
+        )
+
+    def test_registration_stops_immediately_on_unlock_notice(self):
+        view = registration_view(available=("I", "II"), selected="II", button="")
+        view.texts[vision.REGISTER_UNLOCK_NOTICE] = "危情等级达到4级且通关上一难度后解锁"
+        action = vision.registration_action(view, mode="highest")
+        self.assertEqual(action.kind, "stop")
+        self.assertIn("尚未解锁", action.label)
+
+    def test_registration_unlock_notice_falls_back_to_text_scale(self):
+        base = registration_view(available=("I", "II"), selected="II", button="")
+        calls = []
+
+        class ScaleView(StubView):
+            def text(self, box, *, scale=None):
+                if tuple(box) == vision.REGISTER_UNLOCK_NOTICE:
+                    calls.append(scale)
+                    return "通关上一难度后解锁" if scale == self.text_scale else ""
+                return super().text(box, scale=scale)
+
+        view = ScaleView(frame=base.frame)
+        view.texts = base.texts
+        view.wordmap = base.wordmap
+        view.locs = base.locs
+        action = vision.registration_action(view, mode="highest")
+        self.assertEqual(action.kind, "stop")
+        self.assertIn("尚未解锁", action.label)
+        self.assertEqual(calls, [2, view.text_scale])
+
     def test_registration_configures_empty_party_with_recommended_team(self):
         empty = registration_view(selected="I", button="配置阵容", team_empty=True)
         action = vision.registration_action(empty, mode="lowest")
