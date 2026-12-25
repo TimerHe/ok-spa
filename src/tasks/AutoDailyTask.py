@@ -18,6 +18,10 @@ from ok import Logger
 from ok.task.exceptions import TaskDisabledException
 
 from src.daily import ModuleResult, build_report, report_filename, write_report
+from src.coffee.workshop import (
+    COFFEE_ACTION_POINT_COST, COFFEE_RESERVED_DEFAULT, COFFEE_RESERVED_KEY,
+    COFFEE_RESERVED_MAX, COFFEE_RESERVED_MIN, CoffeeWorkshopRunner,
+)
 from src.daily_extras import DailyExtrasRunner
 from src.daily_plan import (
     DAILY_STEPS, DEFAULT_PLAN_ORDER, GROUP_BY_ID, LEGACY_MASTER_KEY, ORDER_KEY,
@@ -76,6 +80,7 @@ class AutoDailyTask(AutoEstateTask):
             ORDER_KEY: list(DEFAULT_PLAN_ORDER),
             VERSION_KEY: 0,
             "Coffee Idle Keep": 240,
+            COFFEE_RESERVED_KEY: COFFEE_RESERVED_DEFAULT,
             "Coffee Idle Max Rounds": 12,
             "Coffee Idle Max Claims": 12,
         })
@@ -95,6 +100,8 @@ class AutoDailyTask(AutoEstateTask):
         training_queue.configure(self)
         self.config_description.update({
             "Coffee Idle Keep": "Idle itinerary to keep untouched (0-999). Peak Service cleanup starts only above this value.",
+            "Run Coffee Workshop": 'Opt-in step: call the Coffee Workshop quick-clear loop and claim its rewards while action points (空闲行程) allow another 20-point claim and the configured reserve stays untouched. Stops without claiming when the balance is insufficient or cannot be read. Skipped in read-only preview.',
+            COFFEE_RESERVED_KEY: 'Action points (空闲行程, 0–300) kept out of the Coffee Workshop step. Each claim spends 20; the step stops when the balance is below 20 or a claim would drop it below this reserve.',
             "Coffee Idle Max Rounds": "Maximum Peak Service rounds for one Daily run (1-99). Every round still requires one confirmed coffee claim and a fresh balance read.",
             "Coffee Idle Max Claims": "Maximum confirmed coffee claims this idle-cleanup step may make in one Daily run (1-99). It is separate from the number of attempted rounds.",
             "Claim Daily Rewards": "Legacy compatibility setting. It is applied only once "
@@ -235,6 +242,11 @@ class AutoDailyTask(AutoEstateTask):
             return None
         if key in training_queue.QUEUE_KEYS:
             return training_queue.validation_error(key, value)
+        if key == COFFEE_RESERVED_KEY:
+            if (isinstance(value, bool) or not isinstance(value, int)
+                    or not COFFEE_RESERVED_MIN <= value <= COFFEE_RESERVED_MAX):
+                return "Coffee Reserved Action Points must be an integer between 0 and 300."
+            return None
         if key == "Coffee Idle Keep":
             if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 999:
                 return "Coffee Idle Keep must be an integer from 0 to 999."
@@ -487,9 +499,83 @@ class AutoDailyTask(AutoEstateTask):
                 reasons=({"training": str(report.reason)}
                          if report.reason else {}),
             )
+        if kind == "coffee":
+            return self._run_coffee(members)
         if kind == "coffee_idle":
             return self._run_coffee_idle(members)
         return self._run_extras(members)
+
+    def _run_coffee(self, members=None):
+        reserve = self.config.get(COFFEE_RESERVED_KEY, COFFEE_RESERVED_DEFAULT)
+        error = self.validate_config(COFFEE_RESERVED_KEY, reserve)
+        if error:
+            return ModuleResult(
+                module="coffee_workshop",
+                status="failed",
+                success=False,
+                outcome="invalid_config",
+                report=error,
+                steps={"coffee": "failed"},
+                reasons={"coffee": error},
+            )
+        report = CoffeeWorkshopRunner(self, reserve=reserve).run()
+        if report.claims:
+            self.record_settled(report.claims, "activity_reward")
+            self.record_consumption(
+                "travel_pass", report.claims * COFFEE_ACTION_POINT_COST
+            )
+        outcome = report.outcome
+        if outcome == "stopped":
+            return ModuleResult(
+                module="coffee_workshop",
+                status="stopped",
+                success=False,
+                outcome="stopped",
+                returned_home=bool(report.returned_home),
+                report=report.text(),
+                steps={"coffee": "stopped"},
+                reasons={"coffee": report.reason},
+            )
+        if outcome == "skipped":
+            return ModuleResult(
+                module="coffee_workshop",
+                status="not_applicable",
+                success=False,
+                outcome="insufficient_action_points",
+                returned_home=bool(report.returned_home),
+                report=report.text(),
+                steps={"coffee": "skipped"},
+                reasons={"coffee": report.reason},
+            )
+        if outcome == "completed":
+            status = "completed" if report.returned_home else "partial"
+            reasons = {} if status == "completed" else {
+                "coffee": report.reason + " 未能确认返回主界面。"
+            }
+            return ModuleResult(
+                module="coffee_workshop",
+                status=status,
+                success=status == "completed",
+                outcome="completed",
+                returned_home=bool(report.returned_home),
+                claim_confirmed=report.claims > 0,
+                notes=[report.reason],
+                report=report.text(),
+                steps={"coffee": status},
+                reasons=reasons,
+            )
+        return ModuleResult(
+            module="coffee_workshop",
+            status="failed",
+            success=False,
+            outcome="failed",
+            returned_home=bool(report.returned_home),
+            claim_confirmed=report.claims > 0,
+            notes=[report.reason],
+            report=report.text(),
+            steps={"coffee": "failed"},
+            reasons={"coffee": report.reason},
+        )
 
     def _run_coffee_idle(self, members):
         """Run the opt-in idle-funded cleanup through the shared coffee ledger."""

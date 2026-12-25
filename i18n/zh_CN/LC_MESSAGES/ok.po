@@ -2271,3 +2271,27 @@ msgid ""
 msgstr ""
 "可选的 OCR 步骤：用于合并后的「开幕签到 / 十四日推演」页面（城中大事）。在大世界按 "
 "F1；在主菜单点击「城中大事」。逐个点击明确的「待领取」奖励，只有收到回执或状态稳定变化才确认。未知布局会停止且不发送输入。"
+
+msgid "Run Coffee Workshop"
+msgstr "运行咖啡工坊（消耗行动值）"
+
+msgid ""
+"Opt-in step: call the Coffee Workshop quick-clear loop and claim its rewards"
+" while action points (空闲行程) allow another 20-point claim and the configured "
+"reserve stays untouched. Stops without claiming when the balance is "
+"insufficient or cannot be read. Skipped in read-only preview."
+msgstr ""
+"可选步骤：调用咖啡工坊速刷并领取奖励；每次领奖消耗 20 "
+"空闲行程（行动值），余额不足或领取后会低于保留值时停止且不领取。无法读取余额时也停止。只读预览开启时跳过。"
+
+msgid "Coffee Reserved Action Points"
+msgstr "保留行动值"
+
+msgid ""
+"Action points (空闲行程, 0–300) kept out of the Coffee Workshop step. Each claim"
+" spends 20; the step stops when the balance is below 20 or a claim would "
+"drop it below this reserve."
+msgstr "不参与咖啡工坊步骤的行动值（空闲行程，0–300）。每次领奖消耗 20；余额低于 20，或领取后低于该保留值时停止。"
+
+msgid "Coffee Reserved Action Points must be an integer between 0 and 300."
+msgstr "保留行动值（Coffee Reserved Action Points）必须是 0 到 300 之间的整数。"

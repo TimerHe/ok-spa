@@ -22,7 +22,7 @@ from . import vision
 from src import keybindings
 from src.task_control import is_task_cancel
 
-__all__ = ["CoffeeEngine", "CoffeeExit"]
+__all__ = ["CoffeeEngine", "CoffeeExit", "CoffeeReserveReached"]
 
 _FAST_CUPS = 5
 _FAST_LEVEL = 6
@@ -37,6 +37,10 @@ _CONTINUE = object()
 
 class CoffeeExit(Exception):
     """A user-facing stop (the reference's SystemExit) or fatal condition."""
+
+
+class CoffeeReserveReached(CoffeeExit):
+    """The configured action-point reserve stops further claims."""
 
 
 @dataclass
@@ -78,6 +82,7 @@ class CoffeeEngine:
     def __init__(self, session, *, return_after_claim=False):
         self.session = session
         self.claim_budget = None
+        self.claim_guard = None
         # The manual task keeps its existing stop on the receipt page.  The
         # opt-in idle loop needs the already-calibrated exit from that receipt
         # to reach the workshop menu again before taking a fresh balance read.
@@ -243,6 +248,15 @@ class CoffeeEngine:
         if self.claim_budget and self.claim_budget.pending:
             reason = f"{reason.rstrip('。')}。请核对待核记录 {self.claim_budget.pending}"
         raise CoffeeExit(reason)
+
+    def _guard_claim(self, frame, state):
+        """Ask an optional action-point guard before sending a reward click."""
+        if not callable(self.claim_guard):
+            return
+        reason = self.claim_guard(frame, state)
+        if reason:
+            self._save(frame, "reserve_stop")
+            raise CoffeeReserveReached(reason)
 
     def _handle_refill(self, state: _RunState, clock):
         """Dismiss the stamina-refill dialog, or fall through when it is gone."""
@@ -560,6 +574,7 @@ class CoffeeEngine:
                         else ""
                     )
                 )
+            self._guard_claim(a, state)
             self._log(
                 "领取奖励，第", state.rounds if state.peak else state.fast_runs, "局"
             )
@@ -627,6 +642,7 @@ class CoffeeEngine:
             state.planned.clear()
             self._log("领取第", state.target + 1, "关奖励")
             self._save(a, "reward")
+            self._guard_claim(a, state)
             self._send_claim(state, 1205, 990)
             state.claim_at = clock()
             state.stage = "claim"

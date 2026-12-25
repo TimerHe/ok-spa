@@ -26,6 +26,7 @@ DAILY_GROUPS = (
     DailyGroup("gifts", "partner_gifts", "Partner gifts"),
     DailyGroup("training", "auto_training", "Auto Training"),
     DailyGroup("coffee_idle", "coffee_idle", "Peak Service with idle itinerary"),
+    DailyGroup("coffee", "coffee_workshop", "Coffee Workshop"),
 )
 GROUP_BY_ID = {group.id: group for group in DAILY_GROUPS}
 
@@ -108,11 +109,19 @@ DAILY_STEPS = (
         "Clean up Coffee with idle itinerary",
         "Experimental foreground-only Peak Service funded by idle itinerary. Tries to read the balance from the calibrated Coffee Workshop entry, claims at most once per round under the shared coffee ledger, and continues only after a confirmed receipt and a lower balance. Skipped in read-only mode.",
     ),
+    DailyStep(
+        "coffee", "Run Coffee Workshop", "coffee", False,
+        "咖啡工坊（消耗行动值）",
+        "调用咖啡工坊速刷：每次领奖消耗 20 空闲行程（行动值）；余额不足或低于保留值时不领取并返回主界面。保留行动值在任务设置「Coffee Reserved Action Points」调整。",
+        "Coffee Workshop (action points)",
+        "Run the Coffee Workshop quick-clear loop; each claim spends 20 action points. Skips without claiming when the balance is insufficient or would fall below the reserve. Set the reserve via the Coffee Reserved Action Points task setting.",
+    ),
 )
 STEP_BY_ID = {step.id: step for step in DAILY_STEPS}
 # Keep the opt-in training step ahead of the daily claims, as it was when it
 # ran as an embedded option.  It can still be moved anywhere on the page.
-DEFAULT_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "activity", "mail", "gifts", "coffee_idle")
+DEFAULT_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "activity", "mail", "gifts", "coffee_idle", "coffee")
+_V6_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "activity", "mail", "gifts", "coffee_idle")
 _V5_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail", "forecast", "gifts", "coffee_idle")
 _V4_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail", "forecast", "gifts")
 _V3_PLAN_ORDER = ("training", "estate", "roam", "pass", "plan", "signin", "mail", "gifts")
@@ -131,7 +140,7 @@ def step_text(step_id: str) -> tuple[str, str, str, str]:
 
 ORDER_KEY = "Daily Plan Order"
 VERSION_KEY = "Daily Plan Version"
-PLAN_VERSION = 6
+PLAN_VERSION = 7
 _LEGACY_PLAN_ORDER = ("estate", "roam", "pass", "plan", "signin", "mail")
 # Compatibility key from the original single-master implementation. It is read
 # once during migration and is deliberately ignored after that: the
@@ -189,21 +198,24 @@ def upgrade_order(value):
 
     The two former opt-in steps (signin and forecast) are represented by one
     ``activity`` step at the position of whichever came first in the saved
-    order.  Every other step keeps its relative position.
+    order.  Appended opt-in steps never disturb the relative order of steps
+    the user already arranged.
     """
     if isinstance(value, (list, tuple)) and all(isinstance(x, str) for x in value):
+        upgraded = value
         if len(value) == len(_V5_PLAN_ORDER) and set(value) == set(_V5_PLAN_ORDER):
-            return _collapse_activity(value)
-        if len(value) == len(_V4_PLAN_ORDER) and set(value) == set(_V4_PLAN_ORDER):
-            return _collapse_activity([*value, "coffee_idle"])
-        if len(value) == len(_V3_PLAN_ORDER) and set(value) == set(_V3_PLAN_ORDER):
-            return _collapse_activity([*value, "forecast", "coffee_idle"])
-        if len(value) == len(_V2_PLAN_ORDER) and set(value) == set(_V2_PLAN_ORDER):
-            return _collapse_activity([*value, "gifts", "forecast", "coffee_idle"])
-        legacy = _LEGACY_PLAN_ORDER
-        if len(value) == len(legacy) and set(value) == set(legacy):
-            return _collapse_activity(
+            upgraded = _collapse_activity(value)
+        elif len(value) == len(_V4_PLAN_ORDER) and set(value) == set(_V4_PLAN_ORDER):
+            upgraded = _collapse_activity([*value, "coffee_idle"])
+        elif len(value) == len(_V3_PLAN_ORDER) and set(value) == set(_V3_PLAN_ORDER):
+            upgraded = _collapse_activity([*value, "forecast", "coffee_idle"])
+        elif len(value) == len(_V2_PLAN_ORDER) and set(value) == set(_V2_PLAN_ORDER):
+            upgraded = _collapse_activity([*value, "gifts", "forecast", "coffee_idle"])
+        elif len(value) == len(_LEGACY_PLAN_ORDER) and set(value) == set(_LEGACY_PLAN_ORDER):
+            upgraded = _collapse_activity(
                 ["training", *value, "gifts", "forecast", "coffee_idle"])
+        if len(upgraded) == len(_V6_PLAN_ORDER) and set(upgraded) == set(_V6_PLAN_ORDER):
+            return [*upgraded, "coffee"]
     return value
 
 
